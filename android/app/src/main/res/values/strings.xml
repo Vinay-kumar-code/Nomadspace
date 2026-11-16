@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nomadspace</string>
+    <string name="title_activity_main">Nomadspace</string>
+    <string name="package_name">com.safarnama.travel</string>
+    <string name="custom_url_scheme">com.safarnama.travel</string>
+</resources>
