@@ -3,8 +3,8 @@
     <string name="app_name">Nomadspace</string>
     <string name="title_activity_main">Nomadspace</string>
     <string name="title_home">Home</string>
-    <string name="title_search">Search</string>
+    <string name="title_search">Explore</string>
     <string name="title_reels">Reels</string>
-    <string name="title_maps">Maps</string>
-    <string name="title_profile">Profile</string>
+    <string name="title_maps">Map</string>
+    <string name="title_profile">Journal</string>
 </resources>

@@ -1,7 +1,7 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "bundleUrl": "https://raw.githubusercontent.com/Vinay-kumar-code/Nomadspace/main/ota/bundle.zip",
   "releaseNotes": "Initial production bundle: Spiti, Varanasi, Meghalaya, Old Delhi & Hampi travel circuits with live map clustering and trip builder.",
-  "releasedAt": "2026-11-17T07:03:49.691Z",
+  "releasedAt": "2026-11-18T00:37:32.390Z",
   "mandatory": false
 }
