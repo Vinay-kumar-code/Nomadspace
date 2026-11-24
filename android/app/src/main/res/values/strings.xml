@@ -1,10 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nomadspace</string>
-    <string name="title_activity_main">Nomadspace</string>
-    <string name="title_home">Home</string>
-    <string name="title_search">Explore</string>
-    <string name="title_reels">Reels</string>
-    <string name="title_maps">Map</string>
-    <string name="title_profile">Journal</string>
 </resources>
