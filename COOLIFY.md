@@ -36,6 +36,8 @@ Nomadspace runs as one Docker Compose application. The service serves the React 
 
 ## 4. Protect the 60 GB of disk space
 
+The first startup with the expanded catalogue adds the 100 new guides to SQLite on the mounted `/app/data` volume. Later restarts keep any edits already saved to those guides. The guide photographs are bundled with the website and APK.
+
 - Check the Docker volume is on the filesystem with the reported free space. The default 5 GiB reserve blocks uploads near capacity. Docker images, logs, SQLite files, and backups also consume disk. The reserve is not a storage quota or backup.
 - Uploads support JPG, PNG, WebP, and GIF up to 8 MiB per image, and MP4 or WebM up to 60 MiB per video. Photos and videos are stored in their uploaded form. Media abandoned during a failed publication is cleaned up after its grace period. Only linked media is served.
 - Back up the entire `/app/data` volume, which contains the SQLite database and the uploads folder. For a manual consistent backup, stop Nomadspace in Coolify, archive that volume using its actual Docker volume name, and restart the application. Save a copy off the server. For restore testing, unpack into a separate volume on a staging instance first. [Coolify volume mounts](https://coolify.io/docs/core/persistent-storage/storage-mounts/volume-mounts)
