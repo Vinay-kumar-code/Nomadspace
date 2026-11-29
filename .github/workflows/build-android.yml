@@ -51,13 +51,18 @@ jobs:
         run: |
           set -euo pipefail
           sudo chmod 0666 /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/nomadspace-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-35;google_apis;x86_64'
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' "$image"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n nomadspace-ci -k "$image" --force
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n nomadspace-ci -k "$image" -p "$ANDROID_AVD_HOME/nomadspace-ci.avd" --force
+          test -f "$ANDROID_AVD_HOME/nomadspace-ci.ini"
+          adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd nomadspace-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/nomadspace-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'adb emu kill || kill "$emulator_pid" || true' EXIT
-          timeout 270 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q "^1"; do sleep 5; done'
+          timeout 270 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q "^1"; do kill -0 "$1" || exit 1; sleep 5; done' _ "$emulator_pid"
           adb shell input keyevent 82
           adb shell svc wifi disable
           adb shell svc data disable
