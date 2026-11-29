@@ -9,7 +9,7 @@ This document records the original project specification. The current website an
 
 ## 1. Executive Summary & Brand Philosophy
 
-**Nomadspace** (meaning *"Travelogue"* or *"Book of Journeys"*) is a modern, high-performance social travel platform engineered specifically for the Indian travel landscape. It combines the visual immediacy and clean aesthetic of modern social media with deep geo-contextual utility—enabling explorers to document trips, follow fellow travelers, interact with verified local guides, and discover offbeat destinations.
+**Nomadspace** is a modern, high-performance social travel platform engineered specifically for the Indian travel landscape. It combines the visual immediacy and clean aesthetic of modern social media with deep geo-contextual utility—enabling explorers to document trips, follow fellow travelers, interact with verified local guides, and discover offbeat destinations.
 
 ### Brand Design Principles
 - **Instagram-Clean White Theme**: Pure white (`#FFFFFF`) surfaces, refined zinc typography (`#09090B`, `#71717A`), light borders (`#E4E4E7`), and vibrant saffron/coral accents (`#FF5722`, `#FFA000`).
@@ -58,7 +58,7 @@ The Nomadspace ecosystem is composed of a responsive Web application, a native A
 
 ### 2.3 Cloud Infrastructure & Storage
 - **Database**: Supabase PostgreSQL configured with PostGIS geo-spatial extensions for coordinate querying and RLS policies.
-- **Object Storage**: Cloudflare R2 bucket (`media.nomadspace.travel`) storing high-definition videos (`videos/`), travel photos (`images/`), and user avatars (`avatars/`) with zero-egress fee public resolution.
+- **Object Storage**: Cloudflare R2 bucket (`media.example.com`) storing high-definition videos (`videos/`), travel photos (`images/`), and user avatars (`avatars/`) with zero-egress fee public resolution.
 - **Continuous Integration**: GitHub Actions runner (`ubuntu-latest`) running Gradle 8.14.3 to assemble and publish Android debug APKs (`app-debug.apk`).
 
 ---
@@ -239,8 +239,8 @@ The application resolves environment variables seamlessly from root `.env`, Andr
 |---|---|---|
 | `VITE_SUPABASE_URL` | Supabase Project REST Endpoint | `https://your-project.supabase.co` |
 | `VITE_SUPABASE_ANON_KEY` | Supabase Public Anonymous API Key | `your-anon-key` |
-| `VITE_GOOGLE_MAPS_API_KEY` | Google Maps Platform API Key | `AIzaSyPlaceholderNomadspaceMapsKey` |
-| `VITE_CLOUDFLARE_R2_PUBLIC_URL` | Cloudflare R2 Public CDN Endpoint | `https://media.nomadspace.travel` |
+| `VITE_GOOGLE_MAPS_API_KEY` | Google Maps Platform API Key | `your-google-maps-key` |
+| `VITE_CLOUDFLARE_R2_PUBLIC_URL` | Cloudflare R2 Public CDN Endpoint | `https://media.example.com` |
 
 ---
 
@@ -278,7 +278,7 @@ Nomadspace/
 │   │       │   ├── AndroidManifest.xml
 │   │       │   ├── java/com/safarnama/travel/
 │   │       │   │   ├── MainActivity.kt
-│   │       │   │   ├── NomadspaceApp.kt
+│   │       │   │   ├── TravelApp.kt
 │   │       │   │   ├── api/
 │   │       │   │   │   ├── R2MediaResolver.kt
 │   │       │   │   │   └── SupabaseClient.kt

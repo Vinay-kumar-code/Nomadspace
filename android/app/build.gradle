@@ -30,11 +30,12 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     defaultConfig {
+        // Keep this identity so signed releases update existing installations in place.
         applicationId "com.safarnama.travel"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.2.0"
+        versionCode 4
+        versionName "1.3.0"
         manifestPlaceholders = [appLabel: '@string/app_name', authScheme: 'safarnama']
         buildConfigField "String", "AUTH_CALLBACK_SCHEME", '"safarnama"'
 

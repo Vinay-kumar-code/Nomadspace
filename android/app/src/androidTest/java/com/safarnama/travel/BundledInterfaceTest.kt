@@ -33,6 +33,9 @@ class BundledInterfaceTest {
     @Test fun bundledHomeDestinationsAndAndroidBackWork() {
         ActivityScenario.launch(MainActivity::class.java).use { app ->
             waitFor(app, "document.querySelector('main h1')?.textContent.includes('India, through your eyes')")
+            assertEquals("\"Nomadspace\"", evaluate(app, "document.querySelector('.sn-brand span')?.textContent"))
+            assertEquals("\"Nomadspace\"", evaluate(app, "document.title.split(' — ')[0]"))
+            app.onActivity { assertEquals("Nomadspace", it.getString(R.string.app_name)) }
             evaluate(app, "document.querySelector('.sn-bottom-nav button:nth-child(2)').click()")
             waitFor(app, "document.querySelector('main h1')?.textContent.includes('Find your kind of India')")
             app.onActivity { it.onBackPressedDispatcher.onBackPressed() }

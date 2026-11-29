@@ -2,6 +2,8 @@
 
 Nomadspace runs as one Docker Compose application. The service serves the React website and the API at the same HTTPS domain. The SQLite database and uploaded photos and reels live in a persistent Docker volume on Ubuntu. The Android build points to that API. Supabase handles sign-in for both clients. The media and activity storage does not require Supabase Storage or Cloudflare R2.
 
+The existing Compose service name, volume name, and environment variable names are retained so a redeploy uses the current database, uploads, and backup settings.
+
 ## 1. Prepare the domain and sign-in
 
 - Point your website's DNS record to the Ubuntu server that will run the application. In this guide, replace `travel.example.com` with your domain. Verify the server accepts HTTPS traffic through the Coolify proxy. [Coolify DNS setup](https://coolify.io/docs/core/networking/dns)

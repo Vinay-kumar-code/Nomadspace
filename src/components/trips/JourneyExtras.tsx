@@ -8,7 +8,7 @@ import { dateForJourneyDay } from './journeyDates';
 
 const newId = () => crypto.randomUUID();
 const record = (value: unknown) => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('This is not a Nomadspace itinerary.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Choose a Nomadspace itinerary file.');
   return value as Record<string, unknown>;
 };
 const text = (value: unknown, limit: number) => typeof value === 'string' ? value.trim().slice(0, limit) : '';

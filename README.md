@@ -85,9 +85,9 @@ Set public Vite variables in the root `.env`, your website build environment, or
 ```ini
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
-VITE_GOOGLE_MAPS_API_KEY=AIzaSyPlaceholderNomadspaceMapsKey
+VITE_GOOGLE_MAPS_API_KEY=your-google-maps-key
 VITE_ANDROID_GOOGLE_MAPS_API_KEY=
-VITE_CLOUDFLARE_R2_PUBLIC_URL=https://media.nomadspace.travel
+VITE_CLOUDFLARE_R2_PUBLIC_URL=https://media.example.com
 ```
 
 ---

@@ -7,7 +7,7 @@
  * 3. In Settings -> Variables -> R2 Bucket Bindings:
  *    - Variable name: `MY_BUCKET` -> select your R2 Bucket
  * 4. In Settings -> Variables -> Environment Variables:
- *    - `R2_PUBLIC_DOMAIN` = https://pub-xxxxxx.r2.dev (or https://media.nomadspace.travel)
+ *    - `R2_PUBLIC_DOMAIN` = https://pub-xxxxxx.r2.dev (or https://media.example.com)
  *    - `AUTH_SECRET` (optional, for token verification)
  */
 

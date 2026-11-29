@@ -37,7 +37,7 @@ Both APKs package the same screens and bundled media. Android loads them at `htt
 GitHub Actions builds the debug APK and publishes it as the `Nomadspace-Android-Debug-APK` artifact.
 The workflow runs the bundled interface tests in an Android emulator before uploading the debug artifact.
 
-Install the signed Android release from [GitHub Releases](https://github.com/Vinay-kumar-code/Nomadspace/releases) for the `com.safarnama.travel` app. It can sit beside earlier debug and preview builds. Sign in to load your server data. Each build has separate local drafts. Keep the release signing key in private storage and use the same identity for future APK updates. The certificate in `public/.well-known/assetlinks.json` enables shared links on `travel.kairova.tech` for that signing identity.
+Install the signed Nomadspace APK from [GitHub Releases](https://github.com/Vinay-kumar-code/Nomadspace/releases). The release keeps the existing `com.safarnama.travel` application ID and signing key so it can update an installed release and preserve its local data. Debug and preview builds use separate app IDs and local drafts. The certificate in `public/.well-known/assetlinks.json` enables shared links on `travel.kairova.tech` for the release signing identity.
 
 ## Optional services
 

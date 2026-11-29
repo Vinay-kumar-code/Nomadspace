@@ -9,8 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "start": "node --env-file-if-exists=.env server/index.mjs",
-    "test:server": "node --test server/*.test.mjs",
-    "ota:bundle": "npm run build && node scripts/bundle-ota.js"
+    "test:server": "node --test server/*.test.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.3",
