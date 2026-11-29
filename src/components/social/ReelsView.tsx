@@ -6,6 +6,7 @@ import { useSocial } from '../../context/SocialContext';
 import { useMediaSource, EmptyState, Modal } from './Primitives';
 import { PostCard } from './PostCard';
 import { RichText, StorySticker } from './SocialText';
+import { ReelCaptionTrack } from './ReelEditor';
 function Reel({ post }: { post: Post }) {
   const { toggleLikePost, toggleSavePost, activeDestination } = useApp();
   const { activeProfile, activeTopic } = useSocial();
@@ -48,7 +49,7 @@ function Reel({ post }: { post: Post }) {
     };
   }, [source, failed, overlayOpen]);
   return <div className="sn-reel" ref={frame}>
-    {source && !failed ? <video ref={video} src={source} poster={poster} playsInline loop muted={muted} preload="metadata" onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onError={() => setFailed(true)} /> : <div className="sn-reel-unavailable">This film couldn’t load.<br />You can still read the traveler’s story.</div>}
+    {source && !failed ? <video ref={video} src={source} poster={poster} playsInline loop muted={muted} preload="metadata" onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onError={() => setFailed(true)}><ReelCaptionTrack captions={post.reelCaptions} /></video> : <div className="sn-reel-unavailable">This film couldn’t load.<br />You can still read the traveler’s story.</div>}
     <div className="sn-reel-top"><span>Travel reel</span><button className="sn-icon" aria-label={muted ? 'Unmute reel' : 'Mute reel'} onClick={() => setMuted(!muted)}>{muted ? <VolumeX size={20} /> : <Volume2 size={20} />}</button></div>
     {!failed && <button className="sn-reel-play" aria-label={paused ? 'Play reel' : 'Pause reel'} onClick={() => { if (paused) video.current?.play().catch(() => setFailed(true)); else video.current?.pause(); }}>{paused ? <Play size={28} /> : <Pause size={22} />}</button>}
     <div className="sn-reel-caption"><strong>@{post.author.username}</strong><h2>{post.spotName}</h2><StorySticker sticker={post.sticker} /><p><RichText text={post.caption} /></p><button onClick={() => setDetails(true)}><MapPin size={15} />The story & travel details</button></div>

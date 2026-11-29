@@ -45,6 +45,35 @@ jobs:
       - name: Make Gradlew Executable
         run: chmod +x ./android/gradlew
 
+      - name: Run the bundled interface on an Android emulator
+        timeout-minutes: 18
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod 0666 /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' "$image"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n nomadspace-ci -k "$image" --force
+          "$ANDROID_HOME/emulator/emulator" -avd nomadspace-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/nomadspace-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill || kill "$emulator_pid" || true' EXIT
+          timeout 270 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q "^1"; do sleep 5; done'
+          adb shell input keyevent 82
+          adb shell svc wifi disable
+          adb shell svc data disable
+          cd android
+          ./gradlew :app:connectedDebugAndroidTest --stacktrace --no-daemon
+
+      - name: Save Android emulator results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-device-test-results
+          path: |
+            android/app/build/outputs/androidTest-results/connected
+            ${{ runner.temp }}/nomadspace-emulator.log
+          if-no-files-found: ignore
+
       - name: Build Android Debug APK
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}

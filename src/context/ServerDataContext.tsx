@@ -13,6 +13,8 @@ export interface TravelComment {
 export interface JourneyRecord { trip: Trip; version: number; recordId: string }
 
 interface Snapshot {
+  scheduledPosts?: Post[];
+  guidePermissions?: string[];
   revision: number;
   catalogueRevision?: number;
   feedNext?: number | null;
@@ -49,6 +51,7 @@ interface Snapshot {
 }
 
 interface ServerData {
+  syncedAt?: string;
   snapshot?: Snapshot;
   error: string;
   loading: boolean;
@@ -69,6 +72,7 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<{ id?: string; snapshot: Snapshot }>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(hasServerStorage);
+  const [syncedAt, setSyncedAt] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
 
   const addCatalogue = useCallback(async (snapshot: Snapshot, signal?: AbortSignal) => {
@@ -117,6 +121,7 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
       if (!('unchanged' in result)) result = await addCatalogue(result, request.signal);
       if (request.signal.aborted || !stillCurrent()) return;
       if (!('unchanged' in result)) apply(accountId, result);
+      setSyncedAt(new Date().toISOString());
       setError('');
     } catch (failure) {
       if (!stillCurrent() || request.signal.aborted) return;
@@ -184,7 +189,7 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
     finally { setLoadingMore(false); }
   }
 
-  return <ServerDataContext.Provider value={{ snapshot: current, error, loading, refresh, write, loadMore, loadingMore }}>
+  return <ServerDataContext.Provider value={{ snapshot: current, error, loading, refresh, write, loadMore, loadingMore, syncedAt }}>
     {children}
   </ServerDataContext.Provider>;
 }

@@ -1,10 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DESTINATION_HUBS } from '../src/data/destinations.ts';
 import { createJourneyFeatures } from './journeyFeatures.mjs';
 import { applyCatalogueCorrections, createDiscovery } from './discoveryFeatures.mjs';
 import { createSocialFeatures } from './socialFeatures.mjs';
+import { createCommunityOperations } from './communityOperations.mjs';
 
 export class InputError extends Error {
   constructor(message, status = 400) {
@@ -106,6 +108,9 @@ function guideFacts(value) {
   return {
     sourceUrl, checkedOn, hours: str(value.hours, 180), fees: str(value.fees, 180),
     permits: str(value.permits, 180), accessibility: str(value.accessibility, 180), arrival: str(value.arrival, 180),
+    stepFreeEntrance: str(value.stepFreeEntrance, 180), pathSurface: str(value.pathSurface, 180),
+    accessibleToilets: str(value.accessibleToilets, 180),
+    visitMinutes: number(value.visitMinutes, 5, 1440, null) ?? undefined,
   };
 }
 
@@ -121,6 +126,7 @@ export function createState(dataDirectory, assetDirectory) {
     );
     CREATE INDEX IF NOT EXISTS records_parent ON records(kind,parent);
     CREATE INDEX IF NOT EXISTS records_owner ON records(owner);
+    CREATE INDEX IF NOT EXISTS scheduled_posts ON records(json_extract(data,'$.scheduledAt')) WHERE kind='posts';
     CREATE TABLE IF NOT EXISTS private (
       owner TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY(owner,kind,id)
@@ -139,6 +145,13 @@ export function createState(dataDirectory, assetDirectory) {
     CREATE INDEX IF NOT EXISTS media_refs_files ON media_refs(media_id);
     CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS data_migrations (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS guide_history (
+      id TEXT PRIMARY KEY, place TEXT NOT NULL, edited TEXT NOT NULL, data TEXT NOT NULL, cover_file TEXT
+    );
+    CREATE INDEX IF NOT EXISTS guide_history_place ON guide_history(place,edited);
+    CREATE TABLE IF NOT EXISTS guide_editors (
+      place TEXT NOT NULL, editor TEXT NOT NULL, manager TEXT NOT NULL, PRIMARY KEY(place,editor)
+    );
     INSERT OR IGNORE INTO revisions VALUES (1,0);
     CREATE TABLE IF NOT EXISTS catalogue_revision (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
     INSERT OR IGNORE INTO catalogue_revision VALUES (1,0);
@@ -221,12 +234,37 @@ export function createState(dataDirectory, assetDirectory) {
   const authorById = db.prepare('SELECT profile FROM authors WHERE id=?');
   const upsertAuthor = db.prepare('INSERT INTO authors VALUES (?,?) ON CONFLICT(id) DO UPDATE SET profile=excluded.profile');
   const social = createSocialFeatures(db, { InputError });
+  const operations = createCommunityOperations(db, { ensure, str, idOf, uuidPattern, find, decode, social });
   const addMediaRow = db.prepare('INSERT INTO media VALUES (?,?,?,?,?)');
   const reviewByAuthor = db.prepare("SELECT * FROM records WHERE kind='reviews' AND parent=? AND owner=? AND NOT coalesce(json_extract(data,'$.withdrawn'),0) ORDER BY rowid DESC LIMIT 1");
   const countComments = db.prepare("SELECT count(*) AS n FROM records WHERE kind='comments' AND parent=? AND NOT coalesce(json_extract(data,'$.deleted'),0)");
 
   function isVisible(row, account) {
-    return Boolean(row && !social.hidden(row.kind, row.id) && !social.related(row.owner, account?.profile.id));
+    return Boolean(row && !(row.kind === 'posts' && decode(row).scheduledAt) && !social.hidden(row.kind, row.id) && !social.related(row.owner, account?.profile.id));
+  }
+
+  function storyFields(body, previous) {
+    const replyPolicy = enumValue(body.replyPolicy ?? previous?.replyPolicy ?? 'everyone', ['everyone', 'followers', 'closed']);
+    const captions = body.reelCaptions ?? previous?.reelCaptions;
+    if (captions != null) {
+      ensure((body.format ?? previous?.format) === 'reel', 'Only reels can include captions.');
+      ensure(typeof captions === 'string' && captions.length <= 12_000 && /^WEBVTT(?:\r?\n|$)/.test(captions), 'Choose a valid WebVTT caption file.');
+    }
+    return { replyPolicy, reelCaptions: captions || undefined };
+  }
+
+  function publishDue() {
+    const now = new Date().toISOString();
+    const due = db.prepare(`SELECT rowid FROM records WHERE kind='posts' AND json_extract(data,'$.scheduledAt') <= ?
+      ORDER BY json_extract(data,'$.scheduledAt'),rowid LIMIT 100`).all(now);
+    if (!due.length) return;
+    const release = db.prepare(`UPDATE records SET rowid=(SELECT coalesce(max(rowid),0)+1 FROM records),
+      data=json_set(json_remove(data,'$.scheduledAt'),'$.createdAt',?) WHERE rowid=?`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const item of due) release.run(now, item.rowid);
+      db.exec('UPDATE revisions SET value=value+1; COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
 
   function decode(row) { return row ? JSON.parse(row.data) : undefined; }
@@ -249,6 +287,34 @@ export function createState(dataDirectory, assetDirectory) {
     const record = find.get('places', placeId);
     return account.profile.activeRole === 'admin' ||
       (record?.owner ? record.owner === account.profile.id : account.assigned.includes(placeId));
+  }
+  function canEditGuide(placeId, account) {
+    const owner = find.get('places', placeId)?.owner;
+    return canManage(placeId, account) || Boolean(owner && db.prepare('SELECT 1 FROM guide_editors WHERE place=? AND editor=? AND manager=?')
+      .get(placeId, account.profile.id, owner));
+  }
+
+  function archiveGuide(place) {
+    if (!place) return;
+    const file = place.coverImage?.startsWith(mediaPrefix) ? place.coverImage.slice(mediaPrefix.length) : null;
+    db.prepare('INSERT INTO guide_history VALUES (?,?,?,?,?)').run(randomUUID(), place.id, new Date().toISOString(), JSON.stringify(place), file);
+    db.prepare('DELETE FROM guide_history WHERE place=? AND id NOT IN (SELECT id FROM guide_history WHERE place=? ORDER BY rowid DESC LIMIT 30)')
+      .run(place.id, place.id);
+  }
+
+  function guideTools(id, account) {
+    const place = destination(id);
+    const owner = find.get('places', id)?.owner;
+    const manage = !!(account && canManage(id, account));
+    const history = db.prepare('SELECT id, edited, data FROM guide_history WHERE place=? ORDER BY rowid DESC').all(id)
+      .map(row => {
+        const guide = JSON.parse(row.data);
+        return { id: row.id, edited: row.edited, name: guide.name, overview: guide.overview,
+          ...((account && canEditGuide(id, account)) && { title: place.name }) };
+      });
+    const editors = manage && owner ? db.prepare('SELECT editor FROM guide_editors WHERE place=? AND manager=?').all(id, owner)
+      .map(row => ({ id: row.editor, name: JSON.parse(authorById.get(row.editor)?.profile ?? '{}').fullName ?? 'Traveler' })) : [];
+    return { history, editors };
   }
 
   function mediaUrl(value, owner, allowedPrevious = []) {
@@ -305,7 +371,7 @@ export function createState(dataDirectory, assetDirectory) {
 
     if (kind === 'places') {
       const base = previous ?? starterPlaces.get(id);
-      if (base) ensure(canManage(id, account), 'Only the destination manager can edit this place.', 403);
+      if (base) ensure(canEditGuide(id, account), 'Only the destination manager or an assigned editor can edit this place.', 403);
       else idOf(id, uuidPattern);
       const name = str(body.name, 90, true);
       const state = str(body.state, 65, true);
@@ -324,6 +390,15 @@ export function createState(dataDirectory, assetDirectory) {
       ensure(Array.isArray(bestMonths) && bestMonths.length <= 12 && bestMonths.every(month => Number.isInteger(month) && month >= 1 && month <= 12), 'Choose valid months.');
       const facts = body.facts === undefined ? base?.facts : guideFacts(body.facts);
       ensure(!bestMonths.length || facts, 'Add a source and date to verify recommended months.');
+      const stops = body.walkingStops ?? base?.walkingStops ?? [];
+      ensure(Array.isArray(stops) && stops.length <= 20, 'Add up to 20 walking stops.');
+      const walkingStops = stops.map(stop => {
+        ensure(stop && typeof stop === 'object', 'Enter valid walking stops.');
+        const lat = number(stop.latitude, -90, 90, null);
+        const lng = number(stop.longitude, -180, 180, null);
+        ensure((lat === null) === (lng === null), 'Enter both walking stop coordinates or leave them blank.');
+        return { name: str(stop.name, 100, true), latitude: lat ?? undefined, longitude: lng ?? undefined };
+      });
       const place = {
         seasonalWeather: { summer: '', winter: '' }, emergencyContacts: { police: '', medical: '' },
         connectivityInfo: { jio: '', airtel: '', bsnl: '' }, topSpotsCount: 0, guideCount: 0, galleryImages: [],
@@ -333,8 +408,14 @@ export function createState(dataDirectory, assetDirectory) {
         tagline: str(body.tagline, 120), overview: str(body.overview, 2500, true),
         bestTimeToVisit: str(body.bestTimeToVisit, 180), openingHours: str(body.openingHours, 180),
         estimatedDailyBudgetInr: number(body.estimatedDailyBudgetInr, 0, 1_000_000, 0),
-        category, bestMonths: [...new Set(bestMonths)], facts,
+        category, bestMonths: [...new Set(bestMonths)], facts, walkingStops,
       };
+      if (base && !canManage(id, account)) {
+        for (const key of ['name', 'state', 'region', 'coverImage', 'latitude', 'longitude']) {
+          ensure(place[key] === base[key], 'Only the manager can change the name, region, cover photo or map pin.', 403);
+        }
+      }
+      if (base && JSON.stringify(place) !== JSON.stringify(base)) archiveGuide(base);
       write(kind, id, record?.owner ?? (base && account.profile.activeRole === 'admin' ? '' : owner), '', place, [coverImage]);
       return;
     }
@@ -352,9 +433,10 @@ export function createState(dataDirectory, assetDirectory) {
           state: place?.state ?? '', region: place?.region ?? '',
         } : {};
         const sticker = body.sticker === undefined ? previous.sticker : body.sticker ? enumValue(body.sticker, stickers) : undefined;
-        const thumbnailUrl = previous.format === 'reel' && destinationChanged ? place?.coverImage ?? '' : previous.thumbnailUrl;
+        const thumbnailUrl = previous.format === 'reel' && destinationChanged ? previous.reelCover ?? place?.coverImage ?? '' : previous.thumbnailUrl;
         write(kind, id, owner, destinationChanged ? place?.id ?? '' : record.parent, {
           ...previous, ...location, sticker, caption, thumbnailUrl,
+          ...storyFields(body, previous),
           mentions: social.mentionReferences(caption, previous.mentions),
           photoDescriptions: social.photoDescriptions(body.photoDescriptions, previous.carouselImages?.length ?? 0, previous.photoDescriptions),
           spotName: Object.hasOwn(body, 'spotName') ? str(body.spotName, 100) || place?.name || 'Across India' : destinationChanged ? place?.name ?? 'Across India' : previous.spotName,
@@ -372,10 +454,19 @@ export function createState(dataDirectory, assetDirectory) {
       ensure(carouselImages.every(url => url.startsWith(mediaPrefix) && getFile.get(url.slice(mediaPrefix.length))?.mime.startsWith('image/')), 'Upload supported photos.');
       const videoUrl = format === 'reel' ? mediaUrl(body.videoUrl, owner) : '';
       ensure(format !== 'reel' || (videoUrl.startsWith(mediaPrefix) && getFile.get(videoUrl.slice(mediaPrefix.length))?.mime.startsWith('video/')), 'Upload a supported video.');
-      const thumbnailUrl = carouselImages[0] || (format === 'reel' ? (place?.coverImage ?? '') : '');
+      const reelCover = format === 'reel' && body.reelCover ? mediaUrl(body.reelCover, owner) : '';
+      if (reelCover) ensure(reelCover.startsWith(mediaPrefix) && getFile.get(reelCover.slice(mediaPrefix.length))?.mime.startsWith('image/'), 'Upload a photo for the reel cover.');
+      const thumbnailUrl = carouselImages[0] || reelCover || (format === 'reel' ? (place?.coverImage ?? '') : '');
       const caption = str(body.caption, format === 'quick_tip' ? 500 : 2200, true);
+      let scheduledAt;
+      if (body.scheduledAt) {
+        const time = Date.parse(str(body.scheduledAt, 40, true));
+        ensure(Number.isFinite(time) && time > Date.now() && time <= Date.now() + 90 * 86_400_000, 'Choose a publication time in the next 90 days.');
+        scheduledAt = new Date(time).toISOString();
+      }
       const post = {
         id, destinationId: place?.id, format, createdAt, caption, mentions: social.mentionReferences(caption),
+        ...storyFields(body), scheduledAt, reelCover: reelCover || undefined,
         photoDescriptions: social.photoDescriptions(body.photoDescriptions, carouselImages.length),
         sticker: body.sticker ? enumValue(body.sticker, stickers) : undefined,
         spotName: str(body.spotName, 100) || place?.name || 'Across India', state: place?.state ?? '', region: place?.region ?? '',
@@ -396,7 +487,11 @@ export function createState(dataDirectory, assetDirectory) {
         return;
       }
       const postId = idOf(body.postId, uuidPattern);
-      ensure(isVisible(find.get('posts', postId), account), 'The original story could not be found.', 404);
+      const storyRow = find.get('posts', postId);
+      ensure(isVisible(storyRow, account), 'The original story could not be found.', 404);
+      const policy = decode(storyRow).replyPolicy ?? 'everyone';
+      ensure(storyRow.owner === owner || policy === 'everyone' || policy === 'followers' && ownerData.get(owner, 'following', storyRow.owner),
+        'The author has limited replies to this story.', 403);
       const replyTo = body.replyTo ? idOf(body.replyTo, uuidPattern) : undefined;
       if (replyTo) {
         const parent = find.get('comments', replyTo);
@@ -430,7 +525,7 @@ export function createState(dataDirectory, assetDirectory) {
     } else if (kind === 'listings') {
       const category = enumValue(body.category, ['Tour package', 'Hotel or stay', 'Travel agency', 'Food and drink', 'Local service']);
       ensure(account.profile.activeRole === (category === 'Tour package' ? 'local_guide' : 'business'), 'This account type cannot publish this listing.', 403);
-      write(kind, id, owner, place.id, { ...common, category, ...social.listingFields(body, previous), detail: str(body.detail, 2800, true), duration: str(body.duration, 60),
+      write(kind, id, owner, place.id, { ...common, category, ...social.listingFields(body, previous), confirmedAt: new Date().toISOString(), detail: str(body.detail, 2800, true), duration: str(body.duration, 60),
         priceInr: number(body.priceInr, 0, 1_000_000_000, null) ?? undefined, contactUrl: httpsUrl(body.contactUrl) });
     } else if (kind === 'reviews') {
       const rating = number(body.rating, 1, 5);
@@ -531,13 +626,29 @@ export function createState(dataDirectory, assetDirectory) {
         if (!file || file.owner !== profile.id) profile.avatarUrl = '';
       }
       upsertAuthor.run(profile.id, JSON.stringify(social.author(profile, { reserve: true })));
-      if (!social.mutate(scope, kind, id, body, account, method)) {
+      if (scope === 'public' && kind === 'guideTools') {
+        const current = destination(id);
+        ensure(method === 'PUT' && canManage(id, account), 'Only the destination manager can use this tool.', 403);
+        if (body.version) {
+          const row = db.prepare('SELECT data FROM guide_history WHERE place=? AND id=?').get(id, idOf(body.version, uuidPattern));
+          ensure(row, 'Guide version not found.', 404);
+          const restored = JSON.parse(row.data);
+          archiveGuide(current);
+          write('places', id, find.get('places', id)?.owner ?? '', '', restored, [restored.coverImage]);
+        } else {
+          const owner = find.get('places', id)?.owner;
+          const editor = idOf(body.editorId, uuidPattern);
+          ensure(owner === account.profile.id && editor !== owner && authorById.get(editor), 'Choose another registered traveler. Only the page owner can assign editors.', 403);
+          if (body.revoke === true) db.prepare('DELETE FROM guide_editors WHERE place=? AND editor=?').run(id, editor);
+          else db.prepare('INSERT OR REPLACE INTO guide_editors VALUES (?,?,?)').run(id, editor, owner);
+        }
+      } else if (!operations.mutate(scope, kind, id, body, account, method) && !social.mutate(scope, kind, id, body, account, method)) {
         ensure((scope === 'public' ? publicKinds : privateKinds).has(kind), 'Unknown resource.', 404);
         if (scope === 'public') publicMutation(kind, id, body, account, method);
         else privateMutation(kind, id, body, account, method);
       }
       db.exec('UPDATE revisions SET value=value+1 WHERE id=1');
-      if (scope === 'public' && ['places', 'managerDecisions', 'managerTransfers'].includes(kind)) {
+      if (scope === 'public' && ['places', 'managerDecisions', 'managerTransfers', 'guideTools'].includes(kind)) {
         db.exec('UPDATE catalogue_revision SET value=value+1 WHERE id=1');
       }
       db.exec('COMMIT');
@@ -640,7 +751,7 @@ export function createState(dataDirectory, assetDirectory) {
       posts: [...feed.items, ...ownOrSaved],
       updates: read('updates').map(withAuthor),
       listings: read('listings').filter(row => row.owner === owner || !['draft', 'paused'].includes(decode(row).status)).map(withAuthor),
-      profiles: db.prepare("SELECT profile FROM authors WHERE json_extract(profile,'$.activeRole')!='admin' AND (EXISTS (SELECT 1 FROM records WHERE owner=authors.id AND kind!='places' AND coalesce(json_extract(data,'$.deleted'),0)=0) OR EXISTS (SELECT 1 FROM account_handles WHERE owner=authors.id)) ORDER BY rowid DESC LIMIT 1000").all()
+      profiles: db.prepare("SELECT profile FROM authors WHERE json_extract(profile,'$.activeRole')!='admin' AND NOT EXISTS (SELECT 1 FROM closed_accounts WHERE id=authors.id) AND (EXISTS (SELECT 1 FROM records WHERE owner=authors.id AND kind!='places' AND coalesce(json_extract(data,'$.deleted'),0)=0) OR EXISTS (SELECT 1 FROM account_handles WHERE owner=authors.id)) ORDER BY rowid DESC LIMIT 1000").all()
         .map(row => JSON.parse(row.profile)).filter(profile => !social.related(profile.id, owner)).map(profile => social.author(profile)),
       comments: compact ? [] : read('comments').filter(row => isVisible(find.get('posts', row.parent), account)).map(comment),
       reviews: read('reviews').filter(row => reviewByAuthor.get(row.parent, row.owner)?.id === row.id).map(row => ({ ...withAuthor(row), helpfulCount: count('helpful',row.id), isHelpful: personal.helpful.includes(row.id) })),
@@ -652,13 +763,19 @@ export function createState(dataDirectory, assetDirectory) {
           upvotesCount: count('questionVotes',row.id), isUpvoted: personal.questionVotes.includes(row.id), repliesCount: replies.length, replies };
       }),
       account: personal,
+      scheduledPosts: owner ? db.prepare("SELECT * FROM records WHERE kind='posts' AND owner=? AND json_extract(data,'$.scheduledAt') IS NOT NULL ORDER BY json_extract(data,'$.scheduledAt')").all(owner)
+        .filter(row => !social.hidden('posts', row.id)).map(post) : [],
+      guidePermissions: owner ? db.prepare("SELECT g.place AS id FROM guide_editors g JOIN records r ON r.kind='places' AND r.id=g.place AND r.owner=g.manager WHERE g.editor=?")
+        .all(owner).map(row => row.id) : [],
       ...social.snapshotFields(account),
     };
   }
 
   const readCatalogueRevision = db.prepare('SELECT value FROM catalogue_revision WHERE id=1');
   return {
-    mutate, snapshot, catalogue, journeys, readPage, close: () => db.close(),
+    mutate, snapshot, catalogue, journeys, readPage, guideTools, operations, publishDue, close: () => db.close(),
+    mediaStats: () => db.prepare('SELECT count(*) AS files, coalesce(sum(bytes),0) AS bytes, coalesce(sum(bytes) FILTER (WHERE created>=?),0) AS recentBytes FROM media')
+      .get(Date.now() - 7 * 86_400_000),
     revision: () => readRevision.get().value,
     catalogueRevision: () => readCatalogueRevision.get().value,
     story: (id, account) => {
@@ -669,7 +786,7 @@ export function createState(dataDirectory, assetDirectory) {
     profile: (id, account) => {
       const row = authorById.get(idOf(id, uuidPattern));
       const profile = row && JSON.parse(row.profile);
-      ensure(profile && (profile.activeRole !== 'admin' || id === account?.profile.id) && !social.related(id, account?.profile.id), 'Profile not found.', 404);
+      ensure(profile && !operations.isClosed(id) && (profile.activeRole !== 'admin' || id === account?.profile.id) && !social.related(id, account?.profile.id), 'Profile not found.', 404);
       return social.author(profile);
     },
     discovery: createDiscovery(db, { destination, canManage, InputError }),
@@ -697,15 +814,18 @@ export function createState(dataDirectory, assetDirectory) {
       }
     },
     media: id => db.prepare(`SELECT * FROM media WHERE id=? AND (
-      EXISTS(SELECT 1 FROM media_refs r LEFT JOIN moderated_content m ON m.kind=r.kind AND m.target=r.record_id
-        WHERE r.media_id=? AND coalesce(m.hidden,0)=0)
+      EXISTS(SELECT 1 FROM media_refs r JOIN records p ON p.kind=r.kind AND p.id=r.record_id
+        LEFT JOIN moderated_content m ON m.kind=r.kind AND m.target=r.record_id
+        WHERE r.media_id=? AND coalesce(m.hidden,0)=0 AND (p.kind!='posts' OR json_extract(p.data,'$.scheduledAt') IS NULL))
       OR EXISTS(SELECT 1 FROM authors WHERE json_extract(profile,'$.avatarUrl')='/media/uploads/' || ?)
     )`).get(id, id, id),
     removeMedia: (id, owner) => db.prepare(`DELETE FROM media WHERE id=? AND owner=?
       AND NOT EXISTS(SELECT 1 FROM media_refs WHERE media_id=?)
-      AND NOT EXISTS(SELECT 1 FROM authors WHERE json_extract(profile,'$.avatarUrl')='/media/uploads/' || ?)`).run(id, owner, id, id).changes > 0,
+      AND NOT EXISTS(SELECT 1 FROM authors WHERE json_extract(profile,'$.avatarUrl')='/media/uploads/' || ?)
+      AND NOT EXISTS(SELECT 1 FROM guide_history WHERE cover_file=?)`).run(id, owner, id, id, id).changes > 0,
     pruneMedia: (before) => db.prepare(`DELETE FROM media WHERE created < ?
       AND NOT EXISTS(SELECT 1 FROM media_refs WHERE media_id=media.id)
+      AND NOT EXISTS(SELECT 1 FROM guide_history WHERE cover_file=media.id)
       AND NOT EXISTS(SELECT 1 FROM authors WHERE json_extract(profile,'$.avatarUrl')='/media/uploads/' || media.id)
       RETURNING id`).all(before),
   };

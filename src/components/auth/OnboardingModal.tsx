@@ -8,6 +8,7 @@ import { removeMedia, storeMedia } from '../../lib/localMedia';
 import { normalizeMediaFile } from '../../lib/storyDrafts';
 import type { AccountType, Profile, PublicProfileField } from '../../types';
 import { AndroidAbout } from '../common/AndroidAbout';
+import { AccountTools } from '../common/AccountTools';
 import { MediaPicker } from '../common/MediaPicker';
 import { Modal, ProfileAvatar } from '../social/Primitives';
 
@@ -126,10 +127,10 @@ function ProfileEditor({ profile }: { profile: Profile }) {
           }}>View as visitor</button>
         </div>
       </details>
-      <AndroidAbout />
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
       <div className="sn-secondary-actions"><button className="sn-button secondary" type="button" disabled={busy} onClick={closeOnboarding}>Cancel</button><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
     </form>
+    <div className="sn-secondary-form sn-secondary-stack"><AndroidAbout /><AccountTools /></div>
     {visitor && <Modal title="Public profile preview" onClose={() => setVisitor(undefined)}>
       <div className="sn-secondary-form sn-secondary-stack">
         <div className="sn-row-heading sn-mini-profile"><ProfileAvatar profile={visitor} /><span><strong>{visitor.fullName}</strong><small>@{visitor.username}</small></span></div>

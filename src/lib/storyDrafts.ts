@@ -4,6 +4,9 @@ import { getStoredData } from './utils';
 export const storyFormats = ['carousel_note', 'quick_tip', 'reel'] as const;
 
 export interface StoryDraft {
+  scheduledFor?: string;
+  reelCaptions?: string;
+  replyPolicy?: 'everyone' | 'followers' | 'closed';
   caption: string;
   destinationId: string;
   spot: string;

@@ -33,8 +33,8 @@ android {
         applicationId "com.safarnama.travel"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 3
+        versionName "1.2.0"
         manifestPlaceholders = [appLabel: '@string/app_name', authScheme: 'safarnama']
         buildConfigField "String", "AUTH_CALLBACK_SCHEME", '"safarnama"'
 

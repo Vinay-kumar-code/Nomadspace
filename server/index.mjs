@@ -9,6 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import Busboy from 'busboy';
 import { createState, InputError, principal, uuidPattern } from './state.mjs';
 import { withoutPhotoMetadata } from './photoPrivacy.mjs';
+import { thumbnail } from './thumbs.mjs';
+import { backupStatus, startBackupSchedule } from './backupSchedule.mjs';
 
 const MiB = 1024 * 1024;
 const mediaTypes = {
@@ -90,7 +92,8 @@ async function streamBuffer(request, response, buffer, mime, cache) {
   response.end(request.method === 'HEAD' ? undefined : slice);
 }
 
-export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, origins = [], reserveMiB = 5120 }) {
+export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, origins = [], reserveMiB = 5120,
+  warnMiB = Math.max(reserveMiB + 1024, 10240), backupDir, backupHours = 24 }) {
   if (!supabaseUrl || !supabaseKey) throw new Error('Set SUPABASE_URL and SUPABASE_ANON_KEY.');
   const authEndpoint = new URL(supabaseUrl.replace(/\/+$/, '') + '/auth/v1/user');
   if (authEndpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(authEndpoint.hostname)) {
@@ -113,7 +116,9 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
     } catch { throw new InputError('Sign-in verification is temporarily unavailable.', 503); }
     if (auth.status === 401 || auth.status === 403) throw new InputError('Your sign-in has expired. Sign in again.', 401);
     if (!auth.ok) throw new InputError('Sign-in verification is temporarily unavailable.', 503);
-    return principal(await auth.json());
+    const account = principal(await auth.json());
+    if (state.operations.isClosed(account.profile.id)) throw new InputError('This Nomadspace account is closed.', 410);
+    return account;
   }
 
   let reserved = 0;
@@ -263,6 +268,23 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
     }
   }
   await prune();
+  const stopBackups = startBackupSchedule(dataDir, backupDir, backupHours);
+  let warned = false;
+  async function checkSpace() {
+    try {
+      const disk = await statfs(uploads);
+      const freeMiB = Math.floor(disk.bavail * disk.bsize / MiB);
+      const low = freeMiB <= warnMiB || state.mediaStats().recentBytes / MiB >= freeMiB - reserveMiB;
+      if (low && !warned) console.warn(`Nomadspace upload storage warning: ${freeMiB} MiB free. Upload reserve: ${reserveMiB} MiB.`);
+      warned = low;
+    } catch (error) { console.error('Storage check failed:', error.message); }
+  }
+  void checkSpace();
+  const storageMonitor = setInterval(() => void checkSpace(), 15 * 60_000).unref();
+  state.publishDue();
+  const publishScheduled = setInterval(() => {
+    try { state.publishDue(); } catch (error) { console.error('Scheduled publication failed:', error.message); }
+  }, 30_000).unref();
   const sweep = setInterval(() => { void prune().catch(error => console.error('Media cleanup failed:', error.message)); }, 60 * 60 * 1000).unref();
 
   const app = createServer(async (request, response) => {
@@ -295,7 +317,29 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
         json(response, ok ? 200 : 503, { ok });
         return;
       }
+      if (pathname === '/api/admin/storage' && method === 'GET') {
+        const account = await signedIn(request, true);
+        if (account.profile.activeRole !== 'admin') throw new InputError('Only administrators can view storage status.', 403);
+        const disk = await statfs(uploads);
+        const freeMiB = Math.floor(disk.bavail * disk.bsize / MiB);
+        const media = state.mediaStats();
+        json(response, 200, { freeMiB, reserveMiB, warnMiB, warning: freeMiB <= warnMiB || media.recentBytes / MiB >= freeMiB - reserveMiB, media,
+          backups: await backupStatus(dataDir, backupDir) });
+        return;
+      }
       if (pathname === '/api/bootstrap' && method === 'GET') { json(response, 200, state.snapshot(await signedIn(request, false))); return; }
+      if (pathname === '/api/me/community' && method === 'GET') {
+        json(response, 200, state.operations.states(await signedIn(request, true))); return;
+      }
+      if (pathname === '/api/me/inquiries' && method === 'GET') {
+        json(response, 200, state.operations.inquiries(await signedIn(request, true))); return;
+      }
+      if (pathname === '/api/me/accountData' && method === 'GET') {
+        json(response, 200, state.operations.exportData(await signedIn(request, true))); return;
+      }
+      if (pathname === '/api/me/closeAccount' && method === 'POST') {
+        json(response, 200, state.operations.closeAccount(await signedIn(request, true), await bodyOf(request))); return;
+      }
       if (pathname === '/api/catalogue' && method === 'GET') {
         json(response, 200, { places: state.catalogue(), revision: state.catalogueRevision() });
         return;
@@ -353,6 +397,11 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
         return;
       }
       const destPhoto = /^\/api\/destinations\/([a-z\d-]{1,80})\/photo$/i.exec(pathname);
+      const guideTools = /^\/api\/destinations\/([a-z\d-]{1,85})\/tools$/i.exec(pathname);
+      if (guideTools && method === 'GET') {
+        json(response, 200, state.guideTools(guideTools[1], await signedIn(request, false)));
+        return;
+      }
       if (destPhoto && (method === 'GET' || method === 'HEAD')) {
         const photo = state.destinationCoverPhoto(destPhoto[1]);
         if (!photo) throw new InputError('Photo not found.', 404);
@@ -391,6 +440,25 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
       if (method !== 'GET' && method !== 'HEAD') throw new InputError('Method not allowed.', 405);
 
       if (pathname.startsWith('/media/')) {
+        if (pathname === '/media/thumbnail') {
+          const source = query.get('path') ?? '';
+          const width = Number(query.get('width') ?? '384');
+          if (![384, 640].includes(width)) throw new InputError('Unsupported thumbnail size.');
+          let input;
+          if (/^\/media\/destinations\/(?:gallery\/)?[a-z0-9-]+\.webp$/i.test(source)) {
+            input = state.destinationPhoto(source)?.bytes;
+          } else if (/^\/media\/uploads\/[a-f0-9-]{36}$/i.test(source)) {
+            const id = source.slice('/media/uploads/'.length);
+            const file = state.media(id);
+            if (file?.mime.startsWith('image/')) input = join(uploads, id);
+          }
+          if (!input) throw new InputError('Photo not found.', 404);
+          let photo;
+          try { photo = await thumbnail(source, width, input); }
+          catch { throw new InputError('Thumbnail unavailable.', 503); }
+          await streamBuffer(request, response, photo, 'image/webp', 'public, max-age=300');
+          return;
+        }
         if (pathname.startsWith('/media/uploads/')) {
           const id = pathname.slice('/media/uploads/'.length);
           const item = uuidPattern.test(id) ? state.media(id) : null;
@@ -424,7 +492,7 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
   });
   app.requestTimeout = 10 * 60 * 1000;
   app.headersTimeout = 15 * 1000;
-  app.on('close', () => { clearInterval(sweep); state.close(); });
+  app.on('close', () => { clearInterval(sweep); clearInterval(publishScheduled); clearInterval(storageMonitor); stopBackups(); state.close(); });
   return app;
 }
 
@@ -433,13 +501,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   origins.push('https://appassets.androidplatform.net');
   const port = Number(process.env.PORT ?? 3000);
   const reserveMiB = Number(process.env.MIN_FREE_MIB ?? 5120);
+  const warnMiB = Math.max(reserveMiB, Number(process.env.WARN_FREE_MIB ?? 10240));
   if (!Number.isFinite(reserveMiB) || reserveMiB < 0) throw new Error('MIN_FREE_MIB must be a nonnegative number.');
+  if (!Number.isFinite(warnMiB)) throw new Error('WARN_FREE_MIB must be a number.');
   const app = await createApp({
     dataDir: resolve(process.env.DATA_DIR ?? '.safarnama-data'),
     distDir: resolve(process.env.DIST_DIR ?? 'dist'),
     supabaseUrl: process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL,
     supabaseKey: process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY,
-    origins, reserveMiB,
+    origins, reserveMiB, warnMiB, backupDir: process.env.SAFARNAMA_BACKUP_DIR || undefined,
+    backupHours: Number(process.env.BACKUP_EVERY_HOURS ?? 24),
   });
   app.listen(port, process.env.HOST ?? '0.0.0.0', () => console.log(`Nomadspace listening on port ${port}`));
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => app.close());

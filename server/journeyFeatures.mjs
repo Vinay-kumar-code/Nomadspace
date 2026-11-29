@@ -51,7 +51,27 @@ export function createJourneyFeatures(db, {
       };
     });
     ensure(new Set(expenses.map(expense => expense.id)).size === expenses.length, 'Each expense must have a unique ID.');
-    return { startDate, dayTitles, expenses };
+    function entriesOf(field, validate) {
+      const list = trip[field] ?? previous?.[field] ?? [];
+      ensure(Array.isArray(list) && list.length <= 50, 'Keep up to 50 entries in each journey list.');
+      const clean = list.map(entry => {
+        ensure(entry && typeof entry === 'object', 'Check the journey entries.');
+        return { id: idOf(entry.id, uuidPattern), ...validate(entry) };
+      });
+      ensure(new Set(clean.map(entry => entry.id)).size === clean.length, 'Journey entries need unique IDs.');
+      return clean;
+    }
+    const checklist = entriesOf('checklist', entry => {
+      ensure(['Packing', 'Booking'].includes(entry.category), 'Choose Packing or Booking.');
+      return { category: entry.category, text: str(entry.text, 100, true), checked: entry.checked === true };
+    });
+    const reservations = entriesOf('reservations', entry => {
+      ensure(['Train', 'Flight', 'Hotel'].includes(entry.kind), 'Choose a reservation type.');
+      return { kind: entry.kind, label: str(entry.label, 100, true), reference: str(entry.reference, 100, true) };
+    });
+    const splitCount = number(trip.splitCount ?? previous?.splitCount, 1, 50, 1);
+    ensure(Number.isInteger(splitCount), 'Enter a whole number of travelers.');
+    return { startDate, dayTitles, expenses, checklist, reservations, splitCount };
   }
 
   function stopLocation(stop, previous) {
@@ -59,11 +79,11 @@ export function createJourneyFeatures(db, {
     const destinationId = stop.destinationId ?? previous?.destinationId;
     if (destinationId) destination(destinationId);
     ensure(!custom || !destinationId, 'A custom stop cannot be linked to a destination.');
-    if (custom && stop.latitude == null && stop.longitude == null) {
-      return { custom };
-    }
+    const progress = stop.progress ?? previous?.progress ?? 'planned';
+    ensure(['planned', 'done', 'skipped', 'moved'].includes(progress), 'Choose a stop status.');
+    if (custom && stop.latitude == null && stop.longitude == null) return { custom, progress };
     return {
-      custom: custom || undefined, destinationId,
+      custom: custom || undefined, destinationId, progress,
       latitude: number(stop.latitude, -90, 90), longitude: number(stop.longitude, -180, 180),
     };
   }

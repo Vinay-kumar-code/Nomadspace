@@ -15,12 +15,14 @@ import { ShareJourney } from './ShareJourney';
 import { dateForJourneyDay } from './journeyDates';
 import { JourneyDayMap } from './JourneyDayMap';
 import { TripExpenses } from './TripExpenses';
+import { ImportJourney, JourneyPrint, PrivateJourneyDetails, exportJourneyCalendar } from './JourneyExtras';
 import './journeys.css';
 
 export function TripBuilder() {
   const { journeys, setActiveTab } = useApp();
   const storage = useServerData();
   const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   function openCreate() {
     if (journeys.requireAccount()) { journeys.clearError(); setNameDraft(''); }
@@ -31,6 +33,11 @@ export function TripBuilder() {
       <div><h1 id="journey-title">My journeys<span>.</span></h1><p>Plan your stops, time, and budget for each trip.</p></div>
       {!journeys.readOnly && <button className="sn-button" disabled={!journeys.ready || journeys.saving || journeys.trips.length >= 20} onClick={openCreate}><Plus size={17} /> New journey</button>}
     </header>
+    {!journeys.readOnly && <button className="sn-community-link" onClick={() => {
+      if (journeys.requireAccount()) { journeys.clearError(); setImporting(true); }
+    }}>Import itinerary</button>}
+    {!journeys.readOnly && journeys.offlinePacks.filter(pack => pack.dirty && pack.trip.id !== journeys.current?.id).map(pack =>
+      <OfflineReview key={pack.key} trip={pack.trip} />)}
     {journeys.current ? <>
       {journeys.trips.length > 1 && <label className="sn-secondary-label sn-journey-select">Choose journey
         <select className="sn-field" value={journeys.current.id} disabled={journeys.saving} onChange={event => journeys.selectTrip(event.target.value)}>
@@ -42,6 +49,7 @@ export function TripBuilder() {
       : journeys.ready ? <EmptyState title="No journeys yet" description="Create a journey here or add a stop from a place guide or travel story."
       action={<button className="sn-button secondary" onClick={() => setActiveTab('explore')}>Explore places</button>} />
       : !storage.error && <p role="status" className="sn-secondary-body">Loading your journeys…</p>}
+    {importing && <ImportJourney close={() => setImporting(false)} />}
     {nameDraft !== null && <Modal title="New journey" onClose={() => { if (!journeys.saving) { journeys.clearError(); setNameDraft(null); } }}>
       <form className="sn-secondary-form" onSubmit={async event => {
         event.preventDefault();
@@ -57,6 +65,26 @@ export function TripBuilder() {
   </section>;
 }
 
+function OfflineReview({ trip }: { trip: Trip }) {
+  const { journeys } = useApp();
+  const { destinations } = useCommunity();
+  const [confirm, setConfirm] = useState(false);
+  const conflict = journeys.hasOfflineConflict(trip.id);
+  const apply = (action: 'apply' | 'copy' | 'discard') => void journeys.reconcileOffline(trip.id, action, destinations);
+  return <details className="sn-panel sn-panel-padding">
+    <summary>Review offline edits · {trip.title}</summary>
+    <p>{trip.stops.length} stops · {trip.expenses?.length ?? 0} expenses</p>
+    {conflict ? <p>The online journey has changed or was removed. Save these edits as a separate copy.</p> : <p>Review the offline version before syncing.</p>}
+    <ol>{trip.stops.slice(0, 20).map(stop => <li key={stop.id}>Day {stop.dayNumber} · {stop.spotName} · {stop.progress ?? 'planned'}</li>)}</ol>
+    <div className="sn-secondary-actions">
+      {!conflict && <button className="sn-button" disabled={journeys.saving} onClick={() => apply('apply')}>Sync offline edits</button>}
+      <button className="sn-button secondary" disabled={journeys.saving} onClick={() => apply('copy')}>Keep as a separate copy</button>
+      <button className="sn-button secondary" disabled={journeys.saving} onClick={() => confirm ? apply('discard') : setConfirm(true)}>{confirm ? 'Confirm discard' : 'Discard offline edits'}</button>
+    </div>
+    {journeys.error && <p role="alert">{journeys.error}</p>}
+  </details>;
+}
+
 function JourneyPlan({ trip }: { trip: Trip }) {
   const { journeys, openSpotOnMap, setActiveTab } = useApp();
   const { profile } = useAuth();
@@ -70,6 +98,7 @@ function JourneyPlan({ trip }: { trip: Trip }) {
   const [editingDay, setEditingDay] = useState(false);
   const [showDayMap, setShowDayMap] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [stamping, setStamping] = useState<DestinationHub>();
   const [inputError, setInputError] = useState('');
   const offline = journeys.offlinePacks.find(pack => pack.trip.id === trip.id);
@@ -127,11 +156,12 @@ function JourneyPlan({ trip }: { trip: Trip }) {
   };
 
   return <>
-    {journeys.readOnly && offline && <p className="sn-offline" role="status">Offline copy · Saved {new Date(offline.savedAt).toLocaleString('en-IN')}</p>}
+    {journeys.readOnly && offline && <p className="sn-offline" role="status">{offline.dirty ? 'Offline edits saved on this device' : 'Offline copy'} · Saved {new Date(offline.savedAt).toLocaleString('en-IN')}</p>}
+    {!journeys.readOnly && offline?.dirty && <OfflineReview trip={offline.trip} />}
     <div className="sn-secondary-grid sn-journey-grid">
       <div className="sn-secondary-stack">
         <section className="sn-panel sn-panel-padding sn-secondary-stack" aria-label="Journey overview">
-          <div className="sn-row-heading"><h2>{trip.title}</h2>{!journeys.readOnly && <button className="sn-icon" aria-label="Edit journey details" onClick={() => { journeys.clearError(); setNameDraft(trip.title); }}><Pencil size={17} /></button>}</div>
+          <div className="sn-row-heading"><h2>{trip.title}</h2><button className="sn-icon" aria-label="Edit journey details" onClick={() => { journeys.clearError(); setNameDraft(trip.title); }}><Pencil size={17} /></button></div>
           {trip.description && <p className="sn-secondary-body">{trip.description}</p>}
           {trip.startDate && <p className="sn-secondary-body">Starts {dateForJourneyDay(trip.startDate, 1)}</p>}
           <dl className="sn-journey-facts">
@@ -146,10 +176,13 @@ function JourneyPlan({ trip }: { trip: Trip }) {
           {(profile || !journeys.readOnly) && <details className="sn-journey-collapsible">
             <summary>Journey options</summary>
             <div className="sn-secondary-actions">
+              {!journeys.readOnly && <button className="sn-button secondary" disabled={journeys.saving} onClick={() => void journeys.copyTrip(trip)}>Duplicate journey</button>}
+              {trip.startDate && <button className="sn-button secondary" onClick={() => void exportJourneyCalendar(trip).catch(() => notify('Calendar export was unavailable or canceled.'))}>Calendar file</button>}
+              <button className="sn-button secondary" onClick={() => setPrinting(true)}>Print itinerary</button>
               {profile && !journeys.readOnly && <button className="sn-button secondary" disabled={journeys.offlineSaving} onClick={async () => {
                 if (await journeys.cacheTrip(trip.id, destinations)) notify('Journey saved on this device.');
               }}><Download size={15} /> {journeys.offlineSaving ? 'Working…' : offline ? 'Refresh offline copy' : 'Make available offline'}</button>}
-              {offline && <button className="sn-button secondary" disabled={journeys.offlineSaving} onClick={async () => {
+              {offline && !offline.dirty && <button className="sn-button secondary" disabled={journeys.offlineSaving} onClick={async () => {
                 if (await journeys.clearPack(trip.id)) notify('Offline copy removed.');
               }}>Remove offline copy</button>}
               {!journeys.readOnly && <button className="sn-button secondary" onClick={() => { journeys.clearError(); setConfirmDelete(true); }}><Trash2 size={15} /> Delete journey</button>}
@@ -158,6 +191,7 @@ function JourneyPlan({ trip }: { trip: Trip }) {
           </details>}
         </section>
         <TripExpenses trip={trip} />
+        <PrivateJourneyDetails trip={trip} />
       </div>
       <section className="sn-secondary-stack sn-journey-route" aria-label="Daily itinerary">
         <div className="sn-row-heading"><h2>Itinerary</h2>{currentDayStops.length > 0 && <span className="sn-meta">{currentDayStops.length} {currentDayStops.length === 1 ? 'stop' : 'stops'} on day {visibleDay}</span>}</div>
@@ -166,7 +200,7 @@ function JourneyPlan({ trip }: { trip: Trip }) {
         </div>}
         {(date || trip.dayTitles?.[visibleDay]) && <p className="sn-secondary-body">{[trip.dayTitles?.[visibleDay], date].filter(Boolean).join(' · ')}</p>}
         <div className="sn-secondary-actions">
-          {!journeys.readOnly && <><button className="sn-button secondary" disabled={journeys.saving || trip.stops.length >= 250}
+          {<><button className="sn-button secondary" disabled={journeys.saving || trip.stops.length >= 250}
             onClick={() => { journeys.clearError(); setAddingStop(true); }}><Plus size={15} /> Add custom stop</button>
           <button className="sn-button secondary" disabled={journeys.saving} onClick={() => { journeys.clearError(); setEditingDay(true); }}><Pencil size={15} /> Name day</button></>}
           {currentDayStops.some(hasStopPin) && <button className="sn-button secondary" onClick={() => setShowDayMap(true)}><MapPin size={15} /> View day on map</button>}
@@ -191,6 +225,12 @@ function JourneyPlan({ trip }: { trip: Trip }) {
                 <p className="sn-secondary-body">{stop.state}</p>
                 <p className="sn-secondary-actions"><span className="sn-meta"><Clock size={14} /> About {stop.stayMinutes} min</span>{stop.costInInr !== undefined && <span className="sn-meta">{formatINR(stop.costInInr)}</span>}</p>
                 {stop.notes && <p className="sn-secondary-body sn-journey-notes">{stop.notes}</p>}
+                <label className="sn-secondary-label">Stop status
+                  <select className="sn-field" value={stop.progress ?? 'planned'} disabled={journeys.saving}
+                    onChange={event => void journeys.setStopProgress(trip.id, stop.id, event.target.value as TripStop['progress'])}>
+                    <option value="planned">Planned</option><option value="done">Done</option><option value="skipped">Skipped</option><option value="moved">Moved</option>
+                  </select>
+                </label>
                 {guide && (guide.tagline || guide.bestTimeToVisit || guide.permitsRequired) && <details className="sn-secondary-body">
                   <summary>Guide essentials</summary>
                   {guide.tagline && <p>{guide.tagline}</p>}
@@ -200,8 +240,8 @@ function JourneyPlan({ trip }: { trip: Trip }) {
                 <div className="sn-secondary-actions sn-journey-stop-actions">
                   {pin && <button className="sn-button secondary" onClick={() => openSpotOnMap(pin.lat, pin.lng, stop.spotName)}><MapPin size={15} /> View on map</button>}
                   {!journeys.readOnly && visitPlace && profile?.activeRole === 'traveler' && <button className="sn-button secondary" onClick={() => setStamping(visitPlace)}><Stamp size={15} /> Mark visited</button>}
-                  {!journeys.readOnly && <button className="sn-button secondary" onClick={() => { journeys.clearError(); setStopDraft(stop); }}><Pencil size={15} /> Edit stop</button>}
-                  {!journeys.readOnly && currentDayStops.length > 1 && <div className="sn-journey-order" role="group" aria-label={`Reorder ${stop.spotName}`}>
+                  <button className="sn-button secondary" onClick={() => { journeys.clearError(); setStopDraft(stop); }}><Pencil size={15} /> Edit stop</button>
+                  {currentDayStops.length > 1 && <div className="sn-journey-order" role="group" aria-label={`Reorder ${stop.spotName}`}>
                     <button className="sn-icon" aria-label={`Move ${stop.spotName} up`} disabled={journeys.saving || index === 0}
                       onClick={() => void journeys.moveStop(trip.id, stop.id, visibleDay, -1)}><ArrowUp size={17} /></button>
                     <button className="sn-icon" aria-label={`Move ${stop.spotName} down`} disabled={journeys.saving || index === currentDayStops.length - 1}
@@ -209,13 +249,14 @@ function JourneyPlan({ trip }: { trip: Trip }) {
                   </div>}
                 </div>
               </div>
-              {!journeys.readOnly && <button className="sn-icon" aria-label={`Remove ${stop.spotName} from journey`} disabled={journeys.saving}
-                onClick={() => void journeys.removeStop(trip.id, stop.id)}><Trash2 size={17} /></button>}
+              <button className="sn-icon" aria-label={`Remove ${stop.spotName} from journey`} disabled={journeys.saving}
+                onClick={() => void journeys.removeStop(trip.id, stop.id)}><Trash2 size={17} /></button>
             </li>;
             })}
           </ol>}
       </section>
     </div>
+    {printing && <JourneyPrint trip={trip} close={() => setPrinting(false)} />}
 
     {nameDraft !== null && <Modal title="Edit journey details" onClose={() => closeEditor(() => setNameDraft(null))}>
       <form className="sn-secondary-form" onSubmit={async event => {

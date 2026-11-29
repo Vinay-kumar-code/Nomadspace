@@ -9,7 +9,7 @@ import { RichText, SocialTextInput } from './SocialText';
 import { ReportContent } from './ReportContent';
 import { usePagedComments } from './usePagedComments';
 
-export function StoryComments({ postId, place, onClose }: { postId: string; place: string; onClose: () => void }) {
+export function StoryComments({ postId, place, allowReply = true, onClose }: { postId: string; place: string; allowReply?: boolean; onClose: () => void }) {
   const { profile, openAuthModal } = useAuth();
   const { state, addComment, editComment, deleteComment, likeComment, openProfile } = useSocial();
   const [text, setText] = useState('');
@@ -61,7 +61,7 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
           <button type="button" aria-label="Like comment" aria-pressed={!!comment.isLiked} disabled={working} onClick={() => {
             if (!profile) openAuthModal(); else void run(() => likeComment(comment));
           }}><Heart size={15} fill={comment.isLiked ? 'currentColor' : 'none'} />{comment.likesCount || 0}</button>
-          {!comment.replyTo && <button type="button" disabled={working} onClick={() => choose('reply', comment)}>Reply</button>}
+          {!comment.replyTo && allowReply && <button type="button" disabled={working} onClick={() => choose('reply', comment)}>Reply</button>}
           {own && <><button type="button" disabled={working} onClick={() => choose('edit', comment)}>Edit</button>
             <button type="button" disabled={working} onClick={() => choose('delete', comment)}>Delete</button></>}
           {!own && <ReportContent kind="comments" id={comment.id} />}
@@ -92,7 +92,7 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
           <button type="button" className="sn-button secondary" disabled={working} onClick={() => setTarget(undefined)}>Cancel</button>
           <button type="button" className="sn-button" disabled={working} onClick={() => void run(() => deleteComment(target.comment), true)}>Delete comment</button>
         </div>
-      </div> : profile ? <form className="sn-secondary-stack" onSubmit={event => {
+      </div> : !allowReply && target?.action !== 'edit' ? <p className="sn-secondary-body">The author has limited replies to this story.</p> : profile ? <form className="sn-secondary-stack" onSubmit={event => {
         event.preventDefault();
         if (!text.trim()) return;
         void run(() => target?.action === 'edit' ? editComment(target.comment, text) : addComment(postId, text, target?.comment.id), true);

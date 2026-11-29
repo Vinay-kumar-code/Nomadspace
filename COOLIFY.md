@@ -59,6 +59,10 @@ node server/backup.mjs restore /backups/<timestamp> /restore/nomadspace-check
 
 The backup takes a SQLite snapshot, encrypts the database and each upload, and records SHA-256 digests. A backup only appears as a completed timestamp after all files are written. If a concurrent cleanup removes an upload during backup, retry the backup. Restore verifies the data and refuses to replace an existing directory. Start a separate Nomadspace instance with that restored directory and spot-check a photo story, a public guide, and a private journey.
 
+For scheduled backups, attach a writable off-server storage mount separate from `/app/data`. Set `SAFARNAMA_BACKUP_DIR` to that mount inside the container, add `SAFARNAMA_BACKUP_KEY` as a runtime secret, and set `BACKUP_EVERY_HOURS` to the desired interval (default 24). Every scheduled run restores into a temporary directory to verify the encrypted copy. Leave enough temporary disk space for the restore. Use the backup destination’s retention policy to manage older copies.
+
+Administrators can see the last backup, last verified restore, and available upload space in **My journal → Moderation → Storage and backups**. Failures appear in Coolify logs. `WARN_FREE_MIB` defaults to 10240 and logs a warning before the upload reserve is reached. Connect existing log monitoring to receive alerts outside Nomadspace.
+
 ## Local verification
 
 Use Node.js 24. Add the Supabase URL and public key to `.env`. To work with the backend from the Vite preview, set `VITE_SERVER_STORAGE=1` and set `SAFARNAMA_ORIGIN` to the development origin, for example `http://localhost:5173`. In separate terminals run `npm start` and `npm run dev`. Vite forwards the API and media requests to port 3000. The backend writes to `.safarnama-data/` by default.

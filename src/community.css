@@ -157,3 +157,8 @@
   .sn-place-content .sn-place-tabs { gap: 14px; }
   .sn-journal-shortcuts > button { min-height: 68px; }
 }
+.sn-compare-places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+.sn-compare-places img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 0.65rem; }
+.sn-compare-places dt { font-weight: 650; margin-top: 0.45rem; }
+.sn-compare-places dd { margin: 0; overflow-wrap: anywhere; }
+.sn-reel-editor-video { width: 100%; max-height: 48dvh; background: #202820; }

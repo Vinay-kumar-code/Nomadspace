@@ -14,7 +14,7 @@ function openMediaDB(): Promise<IDBDatabase> {
   });
 }
 
-export type DraftAttachments = { files: File[]; uploaded: { url: string; savedAt: number }[] };
+export type DraftAttachments = { files: File[]; uploaded: { url: string; savedAt: number }[]; cover?: File };
 
 export async function readDraftAttachments(account: string, format: string): Promise<DraftAttachments | undefined> {
   const db = await openMediaDB();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { hasServerStorage } from '../lib/serverStorage';
 import { getStoredData, setStoredData } from '../lib/utils';
-import { deleteOfflineJourney, readOfflineJourneys, saveOfflineJourney, type OfflineJourney } from '../lib/offlineJourneys';
+import { deleteOfflineJourney, readOfflineJourneys, saveOfflineEdits, saveOfflineJourney, type OfflineJourney } from '../lib/offlineJourneys';
 import { expenseCategories, type DestinationHub, type Trip, type TripExpense, type TripStop } from '../types';
 import { useAuth } from './AuthContext';
 import { useServerData, type JourneyRecord } from './ServerDataContext';
@@ -75,7 +75,8 @@ export function useJourneys(isOffline = false) {
     setOfflineSaving(true);
     setError('');
     try {
-      const pack = await saveOfflineJourney(profile.id, trip, catalogue);
+      if (offlinePacks.some(pack => pack.trip.id === id && pack.dirty)) throw new Error('Review the unsynced edits before refreshing this pack.');
+      const pack = await saveOfflineJourney(profile.id, trip, catalogue, records.find(record => record.trip.id === id)?.version);
       setOfflinePacks(previous => [...previous.filter(value => value.trip.id !== id), pack]);
       return true;
     } catch (failure) {
@@ -101,6 +102,38 @@ export function useJourneys(isOffline = false) {
     }
   }
 
+  async function reconcileOffline(id: string, action: 'apply' | 'copy' | 'discard', catalogue: DestinationHub[]) {
+    const pack = offlinePacks.find(value => value.trip.id === id && value.dirty);
+    if (localCopiesOnly || !snapshot || !pack || pending.current) return false;
+    if (action === 'discard') return clearPack(id);
+    const record = records.find(value => value.trip.id === id);
+    if (action === 'apply' && (!record || record.version !== pack.baseVersion)) {
+      setError('The online journey has changed. Save the offline edits as a separate copy.');
+      return false;
+    }
+    pending.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const trip = action === 'copy' ? copyJourneyData(pack.trip, pack.trip.title + ' (offline copy)') : pack.trip;
+      await write('me', 'trip', action === 'apply' ? record!.recordId : trip.id,
+        { version: action === 'apply' ? record!.version : 0, trip });
+      await deleteOfflineJourney(pack.account, id);
+      setOfflinePacks(previous => previous.filter(value => value.key !== pack.key));
+      selectTrip(trip.id);
+      if (action === 'apply') {
+        try {
+          const refreshed = await saveOfflineJourney(pack.account, trip, catalogue, record!.version + 1);
+          setOfflinePacks(previous => [...previous, refreshed]);
+        } catch { /* Online save succeeded; the traveler can download a new pack. */ }
+      }
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not apply offline changes.');
+      return false;
+    } finally { pending.current = false; setSaving(false); }
+  }
+
   function selectTrip(id: string) {
     setError('');
     setSelectedId(id);
@@ -115,11 +148,12 @@ export function useJourneys(isOffline = false) {
 
   async function mutate(id: string, update: (trip: Trip | undefined) => Trip | undefined) {
     if (!requireAccount() || pending.current) return false;
-    if (localCopiesOnly) {
-      setError('Connect to the internet to edit your journeys.');
+    const pack = localCopiesOnly ? offlinePacks.find(value => value.trip.id === id) : undefined;
+    if (localCopiesOnly && !pack) {
+      setError('Download this journey before editing it offline.');
       return false;
     }
-    if (!ready) {
+    if (!ready && !pack) {
       setError('Your journeys are still loading. Try again.');
       return false;
     }
@@ -138,7 +172,11 @@ export function useJourneys(isOffline = false) {
         });
         next.totalBudgetInr = next.stops.reduce((sum, stop) => sum + (stop.costInInr ?? 0), 0);
       }
-      if (hasServerStorage) {
+      if (pack) {
+        if (!next) throw new Error('Connect to delete this journey.');
+        const saved = await saveOfflineEdits(pack, next);
+        setOfflinePacks(previous => previous.map(value => value.key === saved.key ? saved : value));
+      } else if (hasServerStorage) {
         const record = records.find(item => item.trip.id === id);
         await write('me', 'trip', record?.recordId ?? id, next
           ? { version: record?.version ?? 0, trip: next }
@@ -186,6 +224,16 @@ export function useJourneys(isOffline = false) {
     return createTripFromStops(title, stop ? [{ stop, day }] : [], startDate);
   }
 
+  async function copyTrip(trip: Trip, title = trip.title + ' (copy)') {
+    const copy = copyJourneyData(trip, title);
+    const created = await mutate(copy.id, () => {
+      if (trips.length >= 20) throw new Error('You can keep up to 20 journeys.');
+      return copy;
+    });
+    if (created) selectTrip(copy.id);
+    return created;
+  }
+
   function addStop(id: string, stop: JourneyStopInput, day: number) {
     return validDay(day) ? changeTrip(id, trip => appendStop(trip, stop, day)) : Promise.resolve(false);
   }
@@ -205,6 +253,7 @@ export function useJourneys(isOffline = false) {
       }
       return { ...trip, stops: trip.stops.map(stop => stop.id !== stopId ? stop : {
         ...replacement, dayNumber, stayMinutes, costInInr, notes: notes?.trim().slice(0, 1000),
+        progress: stop.dayNumber === dayNumber ? stop.progress : 'moved',
         orderInDay: stop.dayNumber === dayNumber ? stop.orderInDay : nextOrder(trip, dayNumber),
       }) };
     });
@@ -238,7 +287,11 @@ export function useJourneys(isOffline = false) {
   }
 
   return { trips, current, ready, saving, error, offlineSaving, readOnly: localCopiesOnly, offlinePacks, cacheTrip, clearPack,
-    clearError: () => setError(''), selectTrip, requireAccount, createTrip, createTripFromStops, addStop, editStop, moveStop,
+    clearError: () => setError(''), selectTrip, requireAccount, createTrip, createTripFromStops, copyTrip, addStop, editStop, moveStop, reconcileOffline,
+    hasOfflineConflict: (id: string) => !records.some(record => record.trip.id === id && record.version === offlinePacks.find(pack => pack.trip.id === id)?.baseVersion),
+    setPrivateDetails: (id: string, details: Pick<Trip, 'checklist' | 'reservations' | 'splitCount'>) => changeTrip(id, trip => ({ ...trip, ...details })),
+    setStopProgress: (id: string, stopId: string, progress: TripStop['progress']) => changeTrip(id,
+      trip => ({ ...trip, stops: trip.stops.map(stop => stop.id === stopId ? { ...stop, progress } : stop) })),
     changeExpense, removeExpense: (id: string, entry: string) => changeTrip(id, trip => ({ ...trip, expenses: trip.expenses?.filter(item => item.id !== entry) })),
     editTripDetails: (id: string, title: string, startDate: string) => changeTrip(id, trip => {
       if (!title.trim()) throw new Error('Enter a journey name.');
@@ -254,6 +307,15 @@ export function useJourneys(isOffline = false) {
     deleteTrip: (id: string) => changeTrip(id, () => undefined),
     removeStop: (id: string, stopId: string) => changeTrip(id, trip => ({ ...trip, stops: trip.stops.filter(stop => stop.id !== stopId) })),
   };
+}
+
+function copyJourneyData(trip: Trip, title: string): Trip {
+  const id = crypto.randomUUID();
+  return { ...trip, id, title: title.trim().slice(0, 100), shareSlug: crypto.randomUUID(), isPublic: false,
+    createdAt: new Date().toISOString(), stops: trip.stops.map(stop => ({ ...stop, id: crypto.randomUUID(), tripId: id })),
+    expenses: trip.expenses?.map(entry => ({ ...entry, id: crypto.randomUUID() })),
+    checklist: trip.checklist?.map(entry => ({ ...entry, id: crypto.randomUUID() })),
+    reservations: trip.reservations?.map(entry => ({ ...entry, id: crypto.randomUUID() })) };
 }
 
 function validDay(day: number) {

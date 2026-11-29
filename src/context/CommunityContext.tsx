@@ -7,7 +7,7 @@ import { useServerData } from './ServerDataContext';
 import { hasServerStorage } from '../lib/serverStorage';
 
 export type DestinationInput = Pick<DestinationHub, 'name' | 'state' | 'region' | 'overview' | 'tagline' | 'coverImage' | 'latitude' | 'longitude' | 'bestTimeToVisit' | 'openingHours' | 'estimatedDailyBudgetInr'>;
-export type DestinationGuideInput = DestinationInput & { category?: DestinationHub['category'] | null; bestMonths?: number[]; facts?: DestinationHub['facts'] | null };
+export type DestinationGuideInput = DestinationInput & { category?: DestinationHub['category'] | null; bestMonths?: number[]; facts?: DestinationHub['facts'] | null; walkingStops?: DestinationHub['walkingStops'] };
 type UpdateInput = Pick<DestinationUpdate, 'category' | 'title' | 'detail' | 'sourceUrl' | 'startsOn' | 'endsOn'>;
 type ListingInput = Pick<DestinationListing, 'destinationId' | 'category' | 'title' | 'detail' | 'duration' | 'priceInr' | 'contactUrl' | 'status' | 'tourDetails'>;
 type StoredCommunity = {
@@ -22,6 +22,7 @@ type Community = {
   myListings: DestinationListing[];
   findManager: (id: string) => string | undefined;
   canManage: (id: string) => boolean;
+  canEditGuide: (id: string) => boolean;
   saveDestination: (input: DestinationGuideInput, id?: string) => Promise<DestinationHub>;
   publishUpdate: (destinationId: string, input: UpdateInput, id?: string) => Promise<void>;
   removeUpdate: (id: string) => Promise<void>;
@@ -164,6 +165,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
   return <CommunityContext.Provider value={{
     destinations, updates: state.updates, listings: state.listings.filter(listing => !listing.status || listing.status === 'published'),
     myListings: state.listings.filter(listing => listing.author.id === profile?.id), findManager, canManage,
+    canEditGuide: id => canManage(id) || Boolean(snapshot?.guidePermissions?.includes(id)),
     saveDestination, publishUpdate, removeUpdate, publishListing, removeListing,
   }}>{children}</CommunityContext.Provider>;
 }

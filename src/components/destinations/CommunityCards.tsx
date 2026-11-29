@@ -8,6 +8,7 @@ import { formatINR, timeAgo } from '../../lib/utils';
 import type { DestinationListing, DestinationUpdate } from '../../types';
 import { advisoryStatus, formatIndiaDate } from '../../lib/destinationDiscovery';
 import { ReportContent } from '../social/ReportContent';
+import { ListingExtras } from './ListingExtras';
 
 export function FollowAccount({ id, label }: { id: string; label?: string }) {
   const { profile } = useAuth();
@@ -77,6 +78,7 @@ export function ListingCard({ listing, showDestination = false, preview = false 
       {tourDetails?.included && <p className="sn-secondary-body">Included · {tourDetails.included}</p>}
       {tourDetails?.accessibility && <p className="sn-secondary-body">Accessibility · {tourDetails.accessibility}</p>}
     </div></details> : <p className="sn-community-detail">{listing.detail}</p>}
+    <ListingExtras listing={listing} preview={preview} />
     <div className="sn-secondary-actions">
       {listing.contactUrl && <a className="sn-button secondary" href={listing.contactUrl} target="_blank" rel="noopener noreferrer">{listing.category === 'Tour package' ? 'Tour website' : 'Business website'}<ArrowUpRight size={15} /></a>}
       {showDestination && place && <button className="sn-community-link" onClick={() => setActiveDestination(place)}><MapPin size={14} /> {place.name}</button>}

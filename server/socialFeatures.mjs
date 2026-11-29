@@ -151,7 +151,16 @@ export function createSocialFeatures(db, { InputError }) {
       ensure(details && typeof details === 'object' && !Array.isArray(details), 'Check the tour details.');
       const { departureDate, meetingPoint, priceBasis, included, accessibility } = details;
       ensure(!priceBasis || priceBases.includes(priceBasis), 'Choose a price basis.');
-      tourDetails = { departureDate: date(departureDate), meetingPoint: field(meetingPoint, 150),
+      const departures = details.departures ?? previous?.tourDetails?.departures ?? [];
+      ensure(Array.isArray(departures) && departures.length <= 30, 'Add up to 30 upcoming departure dates.');
+      const slots = departures.map(slot => {
+        ensure(slot && typeof slot === 'object' && Number.isInteger(slot.seats) && slot.seats >= 0 && slot.seats <= 250, 'Enter seats from 0 to 250.');
+        const day = date(slot.date);
+        ensure(day, 'Enter a departure date.');
+        return { date: day, seats: slot.seats };
+      }).sort((first, second) => first.date.localeCompare(second.date));
+      ensure(new Set(slots.map(slot => slot.date)).size === slots.length, 'List each departure date once.');
+      tourDetails = { departureDate: date(departureDate), departures: slots, meetingPoint: field(meetingPoint, 150),
         priceBasis: priceBasis || undefined, included: field(included, 600), accessibility: field(accessibility, 300) };
     }
     return { status, tourDetails };
@@ -311,7 +320,7 @@ export function createSocialFeatures(db, { InputError }) {
     for (const row of rows) {
       if (!types.includes(row.activity_kind) || row.owner === owner || related(owner, row.owner) || hidden(row.kind, row.id)) continue;
       const document = decode(row);
-      if (document.deleted || document.createdAt < cutoff ||
+      if (document.deleted || document.scheduledAt || document.createdAt < cutoff ||
           (row.kind === 'comments' && (!getRecord.get('posts', row.parent) || hidden('posts', row.parent))) ||
           (row.kind === 'replies' && hidden('questions', row.parent)) ||
           (row.kind === 'updates' && ((document.startsOn && document.startsOn > today) || (document.endsOn && document.endsOn < today)))) continue;

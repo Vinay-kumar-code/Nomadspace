@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.print.PrintManager
 import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -54,7 +55,7 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
     }
 
-    private data class ExportRequest(val json: String, val id: String, val reply: JavaScriptReplyProxy)
+    private data class ExportRequest(val text: String, val id: String, val reply: JavaScriptReplyProxy)
 
     private val locationPermissions = arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION)
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -110,8 +111,11 @@ class MainActivity : AppCompatActivity() {
             .distinct()
     }
 
-    private val saveItinerary = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val request = pendingExport ?: return@registerForActivityResult
+    private val saveItinerary = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::finishExport)
+    private val saveCalendar = registerForActivityResult(ActivityResultContracts.CreateDocument("text/calendar"), ::finishExport)
+
+    private fun finishExport(uri: Uri?) {
+        val request = pendingExport ?: return
         pendingExport = null
         if (uri == null) {
             reply(request.reply, request.id, false, "Export canceled")
@@ -120,7 +124,7 @@ class MainActivity : AppCompatActivity() {
                 val saved = withContext(Dispatchers.IO) {
                     runCatching {
                         requireNotNull(contentResolver.openOutputStream(uri, "wt")).use {
-                            it.write(request.json.toByteArray(Charsets.UTF_8))
+                            it.write(request.text.toByteArray(Charsets.UTF_8))
                         }
                     }.isSuccess
                 }
@@ -290,6 +294,19 @@ class MainActivity : AppCompatActivity() {
                             pendingExport = null
                             throw error
                         }
+                    }
+                    "exportCalendar" -> {
+                        require(pendingExport == null) { "An export is already open" }
+                        val calendar = request.optString("text").takeIf { it.length <= 75_000 && it.startsWith("BEGIN:VCALENDAR\r\n") }
+                            ?: throw IllegalArgumentException("Invalid calendar file")
+                        pendingExport = ExportRequest(calendar, id, proxy)
+                        try { saveCalendar.launch("Nomadspace-itinerary.ics") }
+                        catch (error: Exception) { pendingExport = null; throw error }
+                    }
+                    "printJourney" -> {
+                        val manager = requireNotNull(getSystemService(PrintManager::class.java)) { "Printing is unavailable" }
+                        manager.print("Nomadspace itinerary", webView.createPrintDocumentAdapter("Nomadspace itinerary"), null)
+                        reply(proxy, id, true)
                     }
                     "openAuth" -> {
                         val uri = Uri.parse(request.optString("url"))

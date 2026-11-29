@@ -36,6 +36,7 @@ export type PublicProfileField = 'homeCity' | 'bio' | 'languagesSpoken';
 export type ProfileMention = { id: string; handle: string };
 export type ListingStatus = 'draft' | 'published' | 'paused';
 export type TourDetails = {
+  departures?: { date: string; seats: number }[];
   departureDate?: string;
   meetingPoint?: string;
   priceBasis?: 'Per person' | 'Per group' | 'Per night';
@@ -93,6 +94,10 @@ export interface Profile {
 }
 
 export interface Post {
+  replyPolicy?: 'everyone' | 'followers' | 'closed';
+  reelCaptions?: string;
+  reelCover?: string;
+  scheduledAt?: string;
   id: string;
   author: Profile;
   destinationId?: string;
@@ -127,6 +132,7 @@ export interface Post {
 }
 
 export type StoryEdit = {
+  replyPolicy?: Post['replyPolicy'];
   caption: string;
   sticker?: string;
   destinationId?: string;
@@ -148,6 +154,10 @@ export interface DestinationGalleryPhoto {
 export type DestinationCategory = 'Heritage' | 'Nature' | 'Wildlife' | 'Beach' | 'Mountains' | 'Culture' | 'City';
 
 export interface DestinationFacts {
+  stepFreeEntrance?: string;
+  pathSurface?: string;
+  accessibleToilets?: string;
+  visitMinutes?: number;
   hours?: string;
   fees?: string;
   permits?: string;
@@ -158,6 +168,7 @@ export interface DestinationFacts {
 }
 
 export interface DestinationHub {
+  walkingStops?: { name: string; latitude?: number; longitude?: number }[];
   id: string;
   slug: string;
   name: string;
@@ -219,6 +230,7 @@ export interface DestinationUpdate {
 }
 
 export interface DestinationListing {
+  confirmedAt?: string;
   id: string;
   destinationId: string;
   author: Profile;
@@ -279,6 +291,7 @@ export interface QAThread {
 }
 
 export interface TripStop {
+  progress?: 'planned' | 'done' | 'skipped' | 'moved';
   id: string;
   tripId: string;
   postId?: string;
@@ -306,6 +319,9 @@ export interface TripExpense {
 }
 
 export interface Trip {
+  checklist?: { id: string; text: string; category: 'Packing' | 'Booking'; checked: boolean }[];
+  reservations?: { id: string; kind: 'Train' | 'Flight' | 'Hotel'; label: string; reference: string }[];
+  splitCount?: number;
   id: string;
   title: string;
   description: string;

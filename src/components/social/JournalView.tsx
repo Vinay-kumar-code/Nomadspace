@@ -19,7 +19,7 @@ const journalTabs = ['My stories', 'Saved stories', 'Saved places', 'Followed pl
 type JournalTab = typeof journalTabs[number] | 'Passport';
 
 export function JournalView() {
-  const { posts, setActiveTab, setActiveDestination } = useApp();
+  const { posts, setActiveTab, setActiveDestination, deletePost } = useApp();
   const { destinations } = useCommunity();
   const { state, setComposerOpen, passport } = useSocial();
   const { openOnboarding, openAuthModal, profile, signOut, isAdmin, openAdminPortal } = useAuth();
@@ -27,6 +27,8 @@ export function JournalView() {
   const [selectedTab, setTab] = useState<JournalTab>('My stories');
   const [showPreferences, setShowPreferences] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [cancelScheduled, setCancelScheduled] = useState('');
+  const [scheduleError, setScheduleError] = useState('');
   const unread = snapshot?.activity?.filter(item => !item.read).length ?? 0;
   const isTraveler = profile?.activeRole === 'traveler';
   const tab = selectedTab === 'Passport' && !isTraveler ? 'My stories' : selectedTab;
@@ -58,6 +60,18 @@ export function JournalView() {
       <button onClick={() => setActiveTab('campaigns')}><Sparkles size={20} /><span><strong>Celebrate India</strong></span></button>
       {profile && <button onClick={() => setActiveTab('studio')}><Workflow size={20} /><span><strong>Publishing studio</strong></span></button>}
     </div>
+    {!!snapshot?.scheduledPosts?.length && <details className="sn-panel sn-panel-padding sn-secondary-stack">
+      <summary>Scheduled stories ({snapshot.scheduledPosts.length})</summary>
+      {snapshot.scheduledPosts.map(post => <div className="sn-list-row" key={post.id}><span className="sn-list-text">{post.caption.slice(0, 100)} · {new Date(post.scheduledAt!).toLocaleString('en-IN')}</span>
+        <button className="sn-community-link" onClick={async () => {
+          if (cancelScheduled !== post.id) { setCancelScheduled(post.id); return; }
+          setScheduleError('');
+          try { await deletePost(post.id); setCancelScheduled(''); }
+          catch (error) { setScheduleError((error as Error).message); }
+        }}>{cancelScheduled === post.id ? 'Confirm cancellation' : 'Cancel publication'}</button>
+      </div>)}
+      {scheduleError && <p role="alert">{scheduleError}</p>}
+    </details>}
     {!profile ? <EmptyState title="Make this journal yours" description="Sign in or create an account to publish stories and save or follow places." action={<div className="sn-secondary-actions">
       <button className="sn-button" onClick={() => openAuthModal('signup')}>Create account</button><button className="sn-button secondary" onClick={() => openAuthModal()}><LogIn size={15} /> Sign in</button>
     </div>} /> : <>

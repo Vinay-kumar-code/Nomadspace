@@ -15,7 +15,8 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
   onClose: () => void;
   onSave: (destination: DestinationHub) => void;
 }) {
-  const { saveDestination, destinations } = useCommunity();
+  const { saveDestination, destinations, canManage } = useCommunity();
+  const limited = Boolean(place && !canManage(place.id));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -54,7 +55,9 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
     }
     const bestMonths = fields.getAll('bestMonths').map(Number);
     const factDetails = { hours: read('fact-hours'), fees: read('fact-fees'), permits: read('fact-permits'),
-      accessibility: read('fact-accessibility'), arrival: read('fact-arrival') };
+      accessibility: read('fact-accessibility'), arrival: read('fact-arrival'), stepFreeEntrance: read('fact-stepFreeEntrance'),
+      pathSurface: read('fact-pathSurface'), accessibleToilets: read('fact-accessibleToilets'),
+      visitMinutes: read('fact-visitMinutes') ? Number(read('fact-visitMinutes')) : undefined };
     const sourceUrl = read('facts-source');
     const checkedOn = read('facts-date');
     const needsSource = bestMonths.length || Object.values(factDetails).some(Boolean) || sourceUrl || checkedOn;
@@ -65,6 +68,15 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
     let uploaded: string | undefined;
     setBusy(true);
     try {
+      const walkingStops = read('walking-stops').split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+        const [name, lat, lng, ...extra] = line.split('|').map(item => item.trim());
+        if (!name || name.length > 100 || extra.length || Boolean(lat) !== Boolean(lng) ||
+            lat && (!Number.isFinite(Number(lat)) || Math.abs(Number(lat)) > 90 || !Number.isFinite(Number(lng)) || Math.abs(Number(lng)) > 180)) {
+          throw new Error('Use one stop name per line, with optional latitude and longitude separated by |.');
+        }
+        return { name, latitude: lat ? Number(lat) : undefined, longitude: lng ? Number(lng) : undefined };
+      });
+      if (walkingStops.length > 20) throw new Error('Add up to 20 walking stops.');
       if (photoFile) {
         uploaded = await storeMedia(photoFile);
       }
@@ -74,7 +86,7 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
         latitude, longitude, bestTimeToVisit: read('season'), openingHours: read('hours'),
         estimatedDailyBudgetInr: Number(read('budget')) || 0,
         category: (read('category') || null) as DestinationGuideInput['category'], bestMonths,
-        facts: needsSource ? { ...factDetails, sourceUrl, checkedOn } : null,
+        facts: needsSource ? { ...factDetails, sourceUrl, checkedOn } : null, walkingStops,
       };
       onSave(await saveDestination(input, place?.id));
     } catch (failure) {
@@ -85,16 +97,16 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
 
   return <Modal title={place ? 'Edit destination' : 'Add a destination'} onClose={() => { if (!busy) onClose(); }}>
     <form className="sn-secondary-form" onSubmit={save} onChange={() => { if (duplicates.length) setDuplicates([]); }}>
-      <label className="sn-secondary-label">Destination name<input className="sn-field" name="name" defaultValue={place?.name} maxLength={90} required autoFocus /></label>
+      <label className="sn-secondary-label">Destination name<input className="sn-field" name="name" readOnly={limited} defaultValue={place?.name} maxLength={90} required autoFocus /></label>
       <div className="sn-account-fields">
-        <label className="sn-secondary-label">State or territory<input className="sn-field" name="state" defaultValue={place?.state ?? location?.state} maxLength={65} required /></label>
-        <label className="sn-secondary-label">Region<input className="sn-field" name="region" defaultValue={place?.region} maxLength={65} /></label>
+        <label className="sn-secondary-label">State or territory<input className="sn-field" name="state" readOnly={limited} defaultValue={place?.state ?? location?.state} maxLength={65} required /></label>
+        <label className="sn-secondary-label">Region<input className="sn-field" name="region" readOnly={limited} defaultValue={place?.region} maxLength={65} /></label>
       </div>
       <fieldset className="sn-editor-location">
         <legend><MapPin size={15} /> Map location</legend>
         <div className="sn-account-fields">
-          <label className="sn-secondary-label">Latitude<input className="sn-field" name="latitude" type="number" min="-90" max="90" step="any" defaultValue={place?.latitude ?? (!location?.fromGoogle ? location?.latitude : undefined)} required /></label>
-          <label className="sn-secondary-label">Longitude<input className="sn-field" name="longitude" type="number" min="-180" max="180" step="any" defaultValue={place?.longitude ?? (!location?.fromGoogle ? location?.longitude : undefined)} required /></label>
+          <label className="sn-secondary-label">Latitude<input className="sn-field" name="latitude" readOnly={limited} type="number" min="-90" max="90" step="any" defaultValue={place?.latitude ?? (!location?.fromGoogle ? location?.latitude : undefined)} required /></label>
+          <label className="sn-secondary-label">Longitude<input className="sn-field" name="longitude" readOnly={limited} type="number" min="-180" max="180" step="any" defaultValue={place?.longitude ?? (!location?.fromGoogle ? location?.longitude : undefined)} required /></label>
         </div>
         {!place && <small className="sn-secondary-body">Use the destination’s exact pin coordinates. You can search coordinates on the map to start from that point.</small>}
       </fieldset>
@@ -103,7 +115,7 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
       <label className="sn-secondary-label">Category<select className="sn-field" name="category" defaultValue={place?.category ?? ''}>
         <option value="">Choose a category</option>{destinationCategories.map(category => <option key={category}>{category}</option>)}
       </select></label>
-      <div className="sn-secondary-label">
+      {!limited && <div className="sn-secondary-label">
         <span>Cover photo</span>
         <MediaPicker
           variant="compact"
@@ -123,7 +135,7 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
             </button>
           </div>
         )}
-      </div>
+      </div>}
       <div className="sn-account-fields">
         <label className="sn-secondary-label">Opening hours<input className="sn-field" name="hours" defaultValue={place?.openingHours} maxLength={180} /></label>
         <label className="sn-secondary-label">Best time to visit<input className="sn-field" name="season" defaultValue={place?.bestTimeToVisit} maxLength={180} /></label>
@@ -132,8 +144,10 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
       <details className="sn-guide-editor-details">
         <summary>Practical visitor facts</summary>
         <div className="sn-secondary-stack">
-          {([['hours', 'Opening hours'], ['fees', 'Entry fees'], ['permits', 'Permits'], ['accessibility', 'Accessibility'], ['arrival', 'Getting there']] as const).map(([key, label]) =>
+          {([['hours', 'Opening hours'], ['fees', 'Entry fees'], ['permits', 'Permits'], ['accessibility', 'Accessibility'], ['arrival', 'Getting there'],
+            ['stepFreeEntrance', 'Step-free entrance'], ['pathSurface', 'Paths and surfaces'], ['accessibleToilets', 'Accessible toilets']] as const).map(([key, label]) =>
             <label className="sn-secondary-label" key={key}>{label}<input className="sn-field" name={`fact-${key}`} maxLength={180} defaultValue={place?.facts?.[key]} /></label>)}
+          <label className="sn-secondary-label">Typical visit (minutes)<input className="sn-field" type="number" min={5} max={1440} name="fact-visitMinutes" defaultValue={place?.facts?.visitMinutes} /></label>
           <fieldset className="sn-editor-location">
             <legend>Recommended months</legend>
             <div className="sn-month-picker">{months.map((month, index) => <label key={month}><input type="checkbox" name="bestMonths" value={index + 1} defaultChecked={place?.bestMonths?.includes(index + 1)} />{month.slice(0, 3)}</label>)}</div>
@@ -141,6 +155,11 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
           <label className="sn-secondary-label">Source link<input className="sn-field" type="url" name="facts-source" maxLength={2048} defaultValue={place?.facts?.sourceUrl} /></label>
           <label className="sn-secondary-label">Date checked<input className="sn-field" type="date" name="facts-date" max={indiaDate()} defaultValue={place?.facts?.checkedOn} /></label>
         </div>
+      </details>
+      <details className="sn-guide-editor-details"><summary>Walking route</summary>
+        <label className="sn-secondary-label">Walking stops<textarea className="sn-field" name="walking-stops" maxLength={4000} rows={4}
+          defaultValue={place?.walkingStops?.map(stop => stop.latitude == null ? stop.name : `${stop.name} | ${stop.latitude} | ${stop.longitude}`).join('\n')} />
+          <small>One per line. Optional format: Stop name | latitude | longitude.</small></label>
       </details>
       {duplicates.length > 0 && <section className="sn-panel sn-panel-padding" aria-label="Potential duplicates">
         <h3>Is this place already listed?</h3>

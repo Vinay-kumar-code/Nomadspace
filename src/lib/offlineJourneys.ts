@@ -9,11 +9,57 @@ export interface OfflineJourney {
   trip: Trip;
   guides: Guide[];
   images: Partial<Record<string, Blob>>;
+  baseVersion?: number;
+  dirty?: boolean;
 }
 
 const generations = new Map<string, number>();
 const databaseName = 'safarnama-offline-journeys';
 const imageLimit = 200_000;
+const storageMiBKey = 'safarnama_offline_storage_mib';
+export const offlineStorageOptions = [5, 15, 25, 50];
+export function offlineStorageMiB() {
+  try {
+    const value = Number(localStorage.getItem(storageMiBKey));
+    return offlineStorageOptions.includes(value) ? value : 25;
+  } catch { return 25; }
+}
+export function setOfflineStorageMiB(value: number) {
+  if (offlineStorageOptions.includes(value)) localStorage.setItem(storageMiBKey, String(value));
+}
+function packSize(pack: OfflineJourney) {
+  return new TextEncoder().encode(JSON.stringify([pack.trip, pack.guides])).length +
+    Object.values(pack.images).reduce((bytes, image) => bytes + (image?.size ?? 0), 0);
+}
+
+async function writePack(pack: OfflineJourney, generation: number) {
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('packs', 'readwrite');
+      const store = tx.objectStore('packs');
+      const request = store.index('account').getAll(pack.account);
+      let error: Error | undefined;
+      request.onsuccess = () => {
+        const total = (request.result as OfflineJourney[])
+          .filter(existing => existing.key !== pack.key).reduce((sum, existing) => sum + packSize(existing), packSize(pack));
+        if ((generations.get(pack.account) ?? 0) !== generation || total > offlineStorageMiB() * 1024 * 1024) {
+          error = new Error('Offline storage is full or the save was canceled. Remove a pack or raise the limit in Settings.');
+          tx.abort();
+        } else store.put(pack);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(error ?? tx.error);
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
+export async function saveOfflineEdits(pack: OfflineJourney, trip: Trip) {
+  const result = { ...pack, trip, dirty: true };
+  await writePack(result, generations.get(pack.account) ?? 0);
+  return result;
+}
 
 async function prepareBrowserInterface() {
   if (!import.meta.env.PROD || import.meta.env.MODE === 'android') return;
@@ -122,7 +168,7 @@ async function thumbnail(path: string): Promise<Blob | undefined> {
   }
 }
 
-export async function saveOfflineJourney(account: string, trip: Trip, catalogue: DestinationHub[]) {
+export async function saveOfflineJourney(account: string, trip: Trip, catalogue: DestinationHub[], baseVersion?: number) {
   if (!account) throw new Error('Sign in to save a journey for offline use.');
   const generation = generations.get(account) ?? 0;
   const existing = await readOfflineJourneys(account);
@@ -143,10 +189,7 @@ export async function saveOfflineJourney(account: string, trip: Trip, catalogue:
       if (blob) images[path] = blob;
     }));
   }
-  const pack: OfflineJourney = { key: `${account}:${trip.id}`, account, trip, savedAt: new Date().toISOString(), guides, images };
-  await withPacks('readwrite', store => {
-    if ((generations.get(account) ?? 0) !== generation) throw new Error('Offline save was canceled.');
-    return store.put(pack);
-  });
+  const pack: OfflineJourney = { key: `${account}:${trip.id}`, account, trip, savedAt: new Date().toISOString(), guides, images, baseVersion };
+  await writePack(pack, generation);
   return pack;
 }

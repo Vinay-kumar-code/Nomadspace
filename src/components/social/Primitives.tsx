@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X, ImageOff, Compass, User } from 'lucide-react';
 import { loadMedia } from '../../lib/localMedia';
-import { serverMediaUrl } from '../../lib/serverStorage';
+import { hasServerStorage, serverMediaUrl } from '../../lib/serverStorage';
 import type { Profile } from '../../types';
 
 let openDialogs = 0;
@@ -38,16 +38,22 @@ export function useMediaSource(source?: string) {
   }, [source]);
   return source?.startsWith('local-media:') ? resolved : serverMediaUrl(source);
 }
-export function TravelImage({ src, alt, className = '' }: { src?: string; alt: string; className?: string }) {
+export function TravelImage({ src, alt, className = '', thumbnail = false }: { src?: string; alt: string; className?: string; thumbnail?: boolean }) {
   const url = useMediaSource(src);
   const [failed, setFailed] = useState<string>();
+  const [failedThumb, setFailedThumb] = useState<string>();
+  const needThumbnail = thumbnail && hasServerStorage && src &&
+    (import.meta.env.MODE !== 'android' && src.startsWith('/media/destinations/') || src.startsWith('/media/uploads/'));
+  const small = needThumbnail ? serverMediaUrl('/media/thumbnail?' + new URLSearchParams({ path: src })) : undefined;
   useEffect(() => {
-    const retry = () => setFailed(undefined);
+    const retry = () => { setFailed(undefined); setFailedThumb(undefined); };
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);
   }, []);
-  const activeUrl = failed === url ? undefined : url;
-  return activeUrl ? <img className={className} src={activeUrl} alt={alt} loading="lazy" onError={() => setFailed(activeUrl)} />
+  const activeUrl = small && small !== failedThumb ? small : failed === url ? undefined : url;
+  return activeUrl ? <img className={className} src={activeUrl} alt={alt} loading="lazy" onError={() => {
+    if (activeUrl === small) setFailedThumb(activeUrl); else setFailed(activeUrl);
+  }} />
     : <div role="img" aria-label={alt} className={`sn-image-fallback ${className}`}><ImageOff size={24} /><span>{alt}</span></div>;
 }
 export function ProfileAvatar({ profile, className = '' }: { profile: Profile; className?: string }) {

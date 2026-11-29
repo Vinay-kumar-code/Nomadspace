@@ -35,6 +35,7 @@ On Windows, use `gradlew.bat` in place of `./gradlew`.
 Both APKs package the same screens and bundled media. Android loads them at `https://appassets.androidplatform.net/` and can open them offline. To run the navigation smoke test with an Android device or emulator connected, use `:app:connectedDebugAndroidTest`.
 
 GitHub Actions builds the debug APK and publishes it as the `Nomadspace-Android-Debug-APK` artifact.
+The workflow runs the bundled interface tests in an Android emulator before uploading the debug artifact.
 
 Install the signed Android release from [GitHub Releases](https://github.com/Vinay-kumar-code/Nomadspace/releases) for the `com.safarnama.travel` app. It can sit beside earlier debug and preview builds. Sign in to load your server data. Each build has separate local drafts. Keep the release signing key in private storage and use the same identity for future APK updates. The certificate in `public/.well-known/assetlinks.json` enables shared links on `travel.kairova.tech` for that signing identity.
 

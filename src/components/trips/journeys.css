@@ -20,3 +20,14 @@
 .sn-journey-collapsible[open] > summary {
   margin-bottom: 12px;
 }
+@media print {
+  body * { visibility: hidden !important; }
+  .sn-print-dialog, .sn-print-dialog .sn-modal-inner, .sn-journey-print, .sn-journey-print * { visibility: visible !important; }
+  .sn-print-dialog[open] {
+    position: absolute !important; inset: 0 auto auto 0 !important; margin: 0 !important;
+    width: 100% !important; max-width: none !important; max-height: none !important; overflow: visible !important; border: 0 !important;
+  }
+  .sn-print-dialog header, .sn-print-dialog button { display: none !important; }
+  .sn-journey-print { color: #000; background: #fff; }
+  .sn-journey-print section { break-inside: avoid; margin-block: 1.2rem; }
+}

@@ -21,6 +21,8 @@ type NativeAction =
   | { action: 'share'; title: string; text: string }
   | { action: 'copy'; text: string }
   | { action: 'exportItinerary'; filename: string; itinerary: object }
+  | { action: 'exportCalendar'; text: string }
+  | { action: 'printJourney' }
   | { action: 'openAuth'; url: string };
 
 const pending = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
@@ -54,7 +56,7 @@ export function nativeAction(request: NativeAction): Promise<void> {
     const timer = window.setTimeout(() => {
       pending.delete(id);
       reject(new Error('The Android action timed out'));
-    }, request.action === 'exportItinerary' ? 300_000 : 10_000);
+    }, request.action === 'exportItinerary' || request.action === 'exportCalendar' ? 300_000 : 10_000);
     pending.set(id, {
       resolve: () => { window.clearTimeout(timer); resolve(); },
       reject: error => { window.clearTimeout(timer); reject(error); },

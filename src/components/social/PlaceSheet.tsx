@@ -8,6 +8,7 @@ import { DestinationEditor } from '../destinations/DestinationEditor';
 import { FollowAccount, FollowPlace, ListingCard, UpdateCard } from '../destinations/CommunityCards';
 import { UpdateEditor } from '../destinations/UpdateEditor';
 import { DestinationGallery } from '../destinations/DestinationGallery';
+import { GuideHistory } from '../destinations/GuideHistory';
 import { DestinationCorrectionQueue, SuggestDestinationCorrection } from '../destinations/DestinationCorrections';
 import { AddToJourney } from '../trips/AddToJourney';
 import { formatINR } from '../../lib/utils';
@@ -26,10 +27,10 @@ const tabs = ['Overview', 'Updates', 'Stories', 'Tours', 'Businesses', 'Reviews'
 export function PlaceSheet({ destination, onClose }: { destination: DestinationHub; onClose: () => void }) {
   const { posts, openSpotOnMap, journeys } = useApp();
   const { profile, openAuthModal } = useAuth();
-  const { destinations, canManage, findManager, updates, listings } = useCommunity();
+  const { destinations, canManage, canEditGuide, findManager, updates, listings } = useCommunity();
   const { state, togglePlace, notify, passport, openComposer, isVisible } = useSocial();
   const [tab, setTab] = useState<typeof tabs[number]>('Overview');
-  const [editor, setEditor] = useState<'place' | 'update' | 'visit' | 'journey' | 'correction' | 'correction-queue'>();
+  const [editor, setEditor] = useState<'place' | 'update' | 'visit' | 'journey' | 'correction' | 'correction-queue' | 'guide-history'>();
   const [editingUpdate, setEditingUpdate] = useState<DestinationUpdate>();
   const [showHistory, setShowHistory] = useState(false);
   const [shareStatus, setShareStatus] = useState('');
@@ -76,6 +77,7 @@ export function PlaceSheet({ destination, onClose }: { destination: DestinationH
         <button className="sn-button secondary" onClick={() => { setEditingUpdate(undefined); setEditor('update'); }}><BellPlus size={15} /> Post update</button>
         {hasServerStorage && <button className="sn-community-link" onClick={() => setEditor('correction-queue')}>Review corrections</button>}
       </div>}
+      {!manager && canEditGuide(place.id) && <button className="sn-button secondary" onClick={() => setEditor('place')}><Pencil size={15} /> Edit guide details</button>}
       <div className="sn-feed-tabs sn-place-tabs" role="group" aria-label="Destination sections">{tabs.map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'active' : ''} onClick={() => setTab(name)}>{name}</button>)}</div>
       {tab === 'Overview' && <>
         <p className="sn-place-overview">{place.overview}</p>
@@ -90,15 +92,24 @@ export function PlaceSheet({ destination, onClose }: { destination: DestinationH
         </div>}
         {facts && <section className="sn-guide-facts sn-secondary-stack" aria-label="Practical visitor facts">
           <h3>Know before you go</h3>
-          <dl>{([['Opening hours', facts.hours], ['Entry fees', facts.fees], ['Permits', facts.permits], ['Accessibility', facts.accessibility], ['Getting there', facts.arrival], ['Recommended months', suggestedMonths]] as const)
+          <dl>{([['Opening hours', facts.hours], ['Entry fees', facts.fees], ['Permits', facts.permits], ['Accessibility', facts.accessibility],
+            ['Step-free entrance', facts.stepFreeEntrance], ['Paths and surfaces', facts.pathSurface], ['Accessible toilets', facts.accessibleToilets],
+            ['Typical visit', facts.visitMinutes ? `About ${facts.visitMinutes} min` : ''], ['Getting there', facts.arrival], ['Recommended months', suggestedMonths]] as const)
             .filter(([, detail]) => detail).map(([label, detail]) => <div key={label}><dt>{label}</dt><dd>{detail}</dd></div>)}</dl>
           <p className="sn-secondary-body"><a className="sn-community-link" href={facts.sourceUrl} target="_blank" rel="noopener noreferrer">Source</a> · Checked <time dateTime={facts.checkedOn}>{formatIndiaDate(facts.checkedOn)}</time></p>
+          {(Date.parse(today) - Date.parse(facts.checkedOn)) / 86_400_000 >= 180 && <p className="sn-meta">Due for reconfirmation. Check the linked source before travel.</p>}
         </section>}
+        {!!place.walkingStops?.length && <details className="sn-guide-editor-details"><summary>Walking route</summary>
+          <ol>{place.walkingStops.map((stop, index) => <li key={index}>{stop.name}
+            {stop.latitude != null && stop.longitude != null && <a className="sn-community-link" href={`https://www.google.com/maps/search/?api=1&query=${stop.latitude},${stop.longitude}`} target="_blank" rel="noreferrer"> Open stop on map</a>}
+          </li>)}</ol>
+        </details>}
         {activeUpdates[0] && <div className="sn-secondary-stack"><div className="sn-row-heading"><h3>Latest update</h3><button className="sn-community-link" onClick={() => setTab('Updates')}>See all</button></div><UpdateCard update={activeUpdates[0]} /></div>}
         {place.culturalEtiquette && <section className="sn-culture-note"><HeartHandshake size={22} /><div><h3>Local customs</h3><p>{place.culturalEtiquette}</p></div></section>}
         <DestinationGallery place={place} />
         {hasServerStorage && <details className="sn-guide-editor-details"><summary>More options</summary>
           <button className="sn-community-link" onClick={() => profile ? setEditor('correction') : openAuthModal()}>Suggest a correction</button>
+          <button className="sn-community-link" onClick={() => setEditor('guide-history')}>Guide history{manager ? ' and editors' : ''}</button>
         </details>}
       </>}
       {tab === 'Updates' && <>
@@ -117,6 +128,7 @@ export function PlaceSheet({ destination, onClose }: { destination: DestinationH
       {tab === 'Reviews' && <DestinationReviews place={place} />}
     </div>
     {editor === 'place' && <DestinationEditor place={place} onClose={() => setEditor(undefined)} onSave={() => { setEditor(undefined); notify('Destination updated.'); }} />}
+    {editor === 'guide-history' && <GuideHistory id={place.id} close={() => setEditor(undefined)} />}
     {editor === 'update' && <UpdateEditor destination={place} update={editingUpdate} onClose={() => setEditor(undefined)} onSave={() => { setEditor(undefined); setTab('Updates'); notify(editingUpdate ? 'Update revised.' : 'Update published.'); }} />}
     {editor === 'correction' && <SuggestDestinationCorrection place={place} onClose={() => setEditor(undefined)} onSaved={() => { setEditor(undefined); notify('Correction sent for review.'); }} />}
     {editor === 'correction-queue' && <DestinationCorrectionQueue place={place} onClose={() => setEditor(undefined)} onEdit={() => setEditor('place')} />}

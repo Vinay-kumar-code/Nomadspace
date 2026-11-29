@@ -11,6 +11,7 @@ import { MediaPicker } from '../common/MediaPicker';
 import { Modal } from './Primitives';
 import type { ContentFormat, Post } from '../../types';
 import { SocialTextInput, StickerPicker } from './SocialText';
+import { ReelCaptionTrack, ReelEditor } from './ReelEditor';
 
 const formats = [
   { id: 'carousel_note', name: 'Photo story', Icon: ImagePlus },
@@ -41,11 +42,14 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
   const [progress, setProgress] = useState('');
   const files = attachments[format]?.files ?? noFiles;
   const [previews, setPreviews] = useState<string[]>([]);
+  const [coverPreview, setCoverPreview] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(true);
   const [busy, setBusy] = useState(false);
   const publishing = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [editingReel, setEditingReel] = useState(false);
   const isReel = format === 'reel';
   const isNote = format === 'quick_tip';
   const rules = storyMediaRules(format);
@@ -72,6 +76,12 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
     setPreviews(urls);
     return () => urls.forEach(url => URL.revokeObjectURL(url));
   }, [files]);
+  useEffect(() => {
+    const cover = attachments[format]?.cover;
+    const preview = cover ? URL.createObjectURL(cover) : '';
+    setCoverPreview(preview);
+    return () => { if (preview) URL.revokeObjectURL(preview); };
+  }, [attachments[format]?.cover]);
 
   function update<K extends keyof StoryDraft>(key: K, value: StoryDraft[K]) {
     setDrafts(previous => ({ ...previous, entries: { ...previous.entries,
@@ -123,6 +133,10 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
     if (!draft.caption.trim()) { setError('Write a few words about your journey.'); return; }
     if (draft.caption.length > captionLimit) { setError('This story type allows up to ' + captionLimit + ' characters.'); return; }
     if (!isNote && !files.length) { setError('Choose your photo or video before sharing.'); return; }
+    const scheduleTime = draft.scheduledFor && hasServerStorage ? new Date(draft.scheduledFor).getTime() : undefined;
+    if (scheduleTime !== undefined && (!Number.isFinite(scheduleTime) || scheduleTime <= Date.now() || scheduleTime > Date.now() + 90 * 86_400_000)) {
+      setError('Choose a time in the next 90 days.'); return;
+    }
     const budget = draft.budget ? Number(draft.budget) : undefined;
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0 || budget > 1_000_000)) {
       setError('Enter a daily budget from ₹0 to ₹10,00,000.'); return;
@@ -143,11 +157,13 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
           setProgress(`Uploading ${index + 1} of ${files.length}`);
           item = { url: await storeMedia(file), savedAt: Date.now() };
           uploaded[index] = item;
-          await saveAttachments({ files, uploaded: [...uploaded] });
+          await saveAttachments({ files, uploaded: [...uploaded], cover: attachments[format]?.cover });
         }
         media.push(item.url);
       }
       setProgress('Publishing your story…');
+      const cover = isReel ? attachments[format]?.cover : undefined;
+      const reelCover = cover ? await storeMedia(cover) : undefined;
       const post: Post = {
         id: publishingId,
         author: currentUser,
@@ -156,10 +172,13 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
         state: destination?.state ?? '',
         region: destination?.region ?? '',
         caption: draft.caption.trim(),
+        replyPolicy: draft.replyPolicy,
+        scheduledAt: scheduleTime === undefined ? undefined : new Date(scheduleTime).toISOString(),
+        reelCaptions: isReel ? draft.reelCaptions : undefined, reelCover,
         sticker: draft.sticker || undefined,
         photoDescriptions: format === 'carousel_note' ? (draft.photoDescriptions ?? []).slice(0, media.length) : undefined,
         format,
-        ...(isReel ? { videoUrl: media[0], thumbnailUrl: destination?.coverImage ?? '' } : { thumbnailUrl: media[0], carouselImages: media }),
+        ...(isReel ? { videoUrl: media[0], thumbnailUrl: reelCover ?? destination?.coverImage ?? '' } : { thumbnailUrl: media[0], carouselImages: media }),
         costInInr: budget,
         howToReach: draft.tip.trim() || undefined,
         latitude: destination?.latitude,
@@ -177,7 +196,7 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
 
     const entries = { ...drafts.entries };
     delete entries[format];
-    let message = hasServerStorage ? 'Story published.' : 'Story saved on this device.';
+    let message = scheduleTime !== undefined ? 'Story scheduled. Manage it in My journal.' : hasServerStorage ? 'Story published.' : 'Story saved on this device.';
     try {
       writeStoryDrafts(account, { ...drafts, entries });
       await writeDraftAttachments(account, format);
@@ -213,6 +232,17 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
           {previews.map((url, index) => isReel ? <video src={url} controls key={url} /> : <img src={url} key={url} alt={'Selected photograph ' + (index + 1)} />)}
           <button type="button" aria-label="Remove selected media" disabled={busy} onClick={discardFiles}><X size={16} /></button>
         </div>}
+        {isReel && previews[0] && <button type="button" className="sn-button secondary" disabled={busy} onClick={() => setEditingReel(true)}>Trim video or choose cover{attachments[format]?.cover ? ' · Cover selected' : ''}</button>}
+        {isReel && <label className="sn-secondary-label">WebVTT captions (optional)<input type="file" accept=".vtt,text/vtt" disabled={busy} onChange={async event => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          try {
+            if (file.size > 12_000) throw new Error('Choose a WebVTT file below 12 KB.');
+            const contents = (await file.text()).replace(/^\uFEFF/, '');
+            if (!/^WEBVTT(?:\r?\n|$)/.test(contents)) throw new Error('Choose a valid WebVTT captions file.');
+            update('reelCaptions', contents);
+          } catch (error) { setError((error as Error).message); }
+        }} />{draft.reelCaptions && <span>Captions attached <button type="button" className="sn-community-link" onClick={() => update('reelCaptions', undefined)}>Remove captions</button></span>}</label>}
       </div>}
       <SocialTextInput label="Your story" value={draft.caption} limit={captionLimit} rows={4} autoFocus
         placeholder={isNote ? 'A useful tip or a moment from the road…' : 'What made this moment stay with you?'}
@@ -243,6 +273,13 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
         </label>)}
       </details>
       {error && <p role="alert" className="sn-error">{error}</p>}
+      <details className="sn-secondary-stack"><summary>Publishing options</summary>
+        <label>Who can reply<select className="sn-field" value={draft.replyPolicy ?? 'everyone'} disabled={busy} onChange={event => update('replyPolicy', event.target.value as Post['replyPolicy'])}>
+          <option value="everyone">Everyone</option><option value="followers">Followers</option><option value="closed">Replies closed</option>
+        </select></label>
+        {hasServerStorage && <label>Publish later (device time)<input type="datetime-local" className="sn-field" value={draft.scheduledFor ?? ''} disabled={busy}
+          onChange={event => update('scheduledFor', event.target.value)} /></label>}
+      </details>
       {(!saved || !filesSaved) && <p role="alert" className="sn-error">Draft storage is unavailable. Keep this editor open to keep your changes.</p>}
       {progress && <p role="status" className="sn-secondary-body">{progress}</p>}
       {confirmDiscard && <div className="sn-panel sn-panel-padding sn-secondary-stack" role="group" aria-label="Discard this draft?">
@@ -258,8 +295,23 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
           {!confirmDiscard && (hasDraft || files.length > 0) && <button type="button" className="sn-community-link" disabled={busy}
             onClick={() => setConfirmDiscard(true)}>Discard draft</button>}
         </div>
-        <button type="submit" className="sn-button" disabled={!filesReady || busy || confirmDiscard}>{busy ? 'Saving your story…' : 'Share story'}</button>
+        <button type="button" className="sn-button secondary" disabled={busy || !hasDraft} onClick={() => setPreviewing(true)}>Preview</button>
+        <button type="submit" className="sn-button" disabled={!filesReady || busy || confirmDiscard}>{busy ? 'Saving your story…' : draft.scheduledFor && hasServerStorage ? 'Schedule story' : 'Share story'}</button>
       </div>
     </form>
+    {editingReel && previews[0] && files[0] && <ReelEditor source={previews[0]} file={files[0]} close={() => setEditingReel(false)}
+      saveClip={file => {
+        const existing = attachments[format];
+        void saveAttachments({ files: [file], uploaded: [], cover: existing?.cover });
+        void Promise.allSettled((existing?.uploaded ?? []).map(item => removeMedia(item.url)));
+      }}
+      saveCover={file => void saveAttachments({ files, uploaded: attachments[format]?.uploaded ?? [], cover: file })} />}
+    {previewing && <Modal title="Reader preview" onClose={() => setPreviewing(false)}><div className="sn-secondary-form sn-secondary-stack">
+      <strong>{currentUser.fullName}</strong>
+      <p>{draft.spot || destinations.find(place => place.id === draft.destinationId)?.name || 'Across India'}</p>
+      {previews[0] && (isReel ? <video className="sn-reel-editor-video" controls src={previews[0]} poster={coverPreview || undefined}><ReelCaptionTrack captions={draft.reelCaptions} /></video>
+        : <div className="sn-upload-previews">{previews.map((src, index) => <img key={src} src={src} alt={draft.photoDescriptions?.[index] ?? ''} />)}</div>)}
+      <p>{draft.sticker}</p><p className="sn-caption">{draft.caption}</p>
+    </div></Modal>}
   </Modal>;
 }

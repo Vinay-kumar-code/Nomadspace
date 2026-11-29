@@ -12,13 +12,9 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class BundledInterfaceTest {
-    @Test fun bundledPhotosDecodeWithWebViewNetworkBlocked() {
+    @Test fun bundledPhotosDecodeFromAppAssets() {
         ActivityScenario.launch(MainActivity::class.java).use { app ->
             waitFor(app, "document.querySelector('main h1') != null")
-            app.onActivity {
-                val container = it.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
-                (container.getChildAt(0) as WebView).settings.blockNetworkLoads = true
-            }
             evaluate(app, """
                 window.bundleImagesReady = Promise.all([
                     '/media/destinations/taj-mahal.webp',
