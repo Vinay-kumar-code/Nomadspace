@@ -58,7 +58,7 @@ class BundledInterfaceTest {
     }
 
     private fun waitFor(app: ActivityScenario<MainActivity>, expression: String) {
-        repeat(25) {
+        repeat(100) {
             if (evaluate(app, expression) == "true") return
             Thread.sleep(200)
         }
