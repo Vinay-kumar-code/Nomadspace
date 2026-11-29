@@ -1,0 +1,100 @@
+{
+  "dest-pirotan-island": {
+    "cover": {
+      "coverImage": "/media/destinations/pirotan-island.webp",
+      "photoCredit": {
+        "author": "Musafir kanya",
+        "source": "https://commons.wikimedia.org/wiki/File:Surya_mandhir.jpg",
+        "license": "CC BY-SA 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    },
+    "pin": {
+      "latitude": 23.583806,
+      "longitude": 72.132686
+    },
+    "facts": {
+      "facts": null,
+      "bestMonths": null,
+      "category": null
+    }
+  },
+  "dest-mukutmanipur": {
+    "cover": {
+      "coverImage": "/media/destinations/mukutmanipur.webp",
+      "photoCredit": {
+        "author": "Pdhang",
+        "source": "https://commons.wikimedia.org/wiki/File:RadhaShyam.jpg",
+        "license": "CC BY-SA 3.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+      }
+    },
+    "pin": {
+      "latitude": 23.075,
+      "longitude": 87.317
+    },
+    "facts": {
+      "facts": null,
+      "category": null
+    }
+  },
+  "dest-golden-temple-sripuram": {
+    "cover": {
+      "coverImage": "/media/destinations/golden-temple-sripuram.webp",
+      "photoCredit": {
+        "author": "Karthik Easvur",
+        "source": "https://commons.wikimedia.org/wiki/File:Javadi_Hills.jpg",
+        "license": "CC BY-SA 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    }
+  },
+  "dest-tiruchanoor-padmavathi-temple": {
+    "pin": {
+      "latitude": 13.68325,
+      "longitude": 79.347194
+    },
+    "facts": {
+      "facts": null,
+      "category": null
+    }
+  },
+  "dest-durgiana-temple-amritsar": {
+    "pin": {
+      "latitude": 31.64,
+      "longitude": 74.86
+    },
+    "facts": {
+      "facts": null,
+      "category": null
+    }
+  },
+  "dest-manali": {
+    "facts": {
+      "category": null,
+      "bestMonths": null,
+      "facts": null
+    }
+  },
+  "dest-munnar": {
+    "facts": {
+      "category": null,
+      "bestMonths": null,
+      "facts": null
+    }
+  },
+  "dest-eravikulam-national-park": {
+    "facts": {
+      "category": null,
+      "bestMonths": null,
+      "facts": null
+    }
+  },
+  "dest-spiti": {
+    "facts": {
+      "facts": null,
+      "category": null,
+      "bestMonths": null
+    }
+  }
+}

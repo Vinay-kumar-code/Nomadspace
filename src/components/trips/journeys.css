@@ -1,0 +1,22 @@
+.sn-journey-day-map {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #deebee;
+}
+
+.sn-journey-collapsible > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sn-journey-collapsible > summary > span {
+  margin-left: 0.5rem;
+  color: #485747;
+  font-size: 0.83em;
+}
+
+.sn-journey-collapsible[open] > summary {
+  margin-bottom: 12px;
+}

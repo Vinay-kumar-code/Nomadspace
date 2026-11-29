@@ -14,6 +14,8 @@ export interface MapPinItem {
   visited?: boolean;
 }
 
+export interface MapViewport { center: { lat: number; lng: number }; zoom: number; bounds: google.maps.LatLngBoundsLiteral }
+
 const overview = { lat: 22.5, lng: 81.5 };
 const mapStyles: google.maps.MapTypeStyle[] = [
   { elementType: 'geometry', stylers: [{ color: '#f2f2e8' }] },
@@ -64,7 +66,7 @@ function thinPins(pins: MapPinItem[], cellDegrees: number, selectedId?: string):
   return kept;
 }
 
-export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPick, overviewRevision }: {
+export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPick, overviewRevision, restoreViewport, keepViewport, onViewport }: {
   pins: MapPinItem[];
   selected?: MapPinItem;
   focus?: MapPinItem;
@@ -72,6 +74,9 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
   onSelectPin: (id: string) => void;
   onPick?: (latitude: number, longitude: number) => void;
   overviewRevision: number;
+  restoreViewport?: MapViewport;
+  keepViewport?: boolean;
+  onViewport?: (viewport: MapViewport, movedByDrag: boolean) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<google.maps.Map>();
@@ -79,10 +84,14 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
   const selectRef = useRef(onSelectPin);
   const selectedIdRef = useRef(selected?.id);
   const pinsRef = useRef(pins);
+  const initialViewport = useRef(restoreViewport);
+  const onViewportRef = useRef(onViewport);
+  const initialPosition = useRef(true);
   const markersRef = useRef<Map<string, { marker: google.maps.Marker; listener: google.maps.MapsEventListener; pin: MapPinItem }>>(new Map());
   useEffect(() => { selectRef.current = onSelectPin; }, [onSelectPin]);
   useEffect(() => { selectedIdRef.current = selected?.id; }, [selected?.id]);
   useEffect(() => { pinsRef.current = pins; }, [pins]);
+  useEffect(() => { onViewportRef.current = onViewport; }, [onViewport]);
 
   useEffect(() => {
     if (!mapApiKey) return;
@@ -105,8 +114,8 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
     mapsLibrary.then(library => {
       if (!mounted || authFailed || !container.current) return;
       const instance = new library.Map(container.current, {
-        center: overview,
-        zoom: 4,
+        center: initialViewport.current?.center ?? overview,
+        zoom: initialViewport.current?.zoom ?? 4,
         styles: mapStyles,
         backgroundColor: '#dcebee',
         clickableIcons: false,
@@ -169,6 +178,10 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
       const isSelected = activeId === pin.id;
       const existing = mapMarkers.get(pin.id);
       if (existing) {
+        if (existing.pin.latitude !== pin.latitude || existing.pin.longitude !== pin.longitude) {
+          existing.marker.setPosition({ lat: pin.latitude, lng: pin.longitude });
+        }
+        if (existing.pin.name !== pin.name) existing.marker.setTitle(pin.name);
         existing.pin = pin;
         if (existing.marker.getMap() !== map) existing.marker.setMap(map);
         existing.marker.setIcon(markerIcon(pin, isSelected));
@@ -204,8 +217,16 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
 
   useEffect(() => {
     if (!map || !available) return;
-    const idleListener = map.addListener('idle', syncVisibleMarkers);
-    return () => idleListener.remove();
+    let movedByDrag = false;
+    const dragListener = map.addListener('dragend', () => { movedByDrag = true; });
+    const idleListener = map.addListener('idle', () => {
+      syncVisibleMarkers();
+      const center = map.getCenter()?.toJSON();
+      const bounds = map.getBounds()?.toJSON();
+      if (center && bounds) onViewportRef.current?.({ center, bounds, zoom: map.getZoom() ?? 4 }, movedByDrag);
+      movedByDrag = false;
+    });
+    return () => { dragListener.remove(); idleListener.remove(); };
   }, [map, available, syncVisibleMarkers]);
 
   useEffect(() => {
@@ -229,6 +250,9 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
   const focusLng = focus?.longitude;
   useEffect(() => {
     if (!map || !available) return;
+    const first = initialPosition.current;
+    initialPosition.current = false;
+    if (keepViewport || (first && initialViewport.current && overviewRevision === 0)) return;
     if (latitude !== undefined && longitude !== undefined) {
       map.panTo({ lat: latitude, lng: longitude });
       if ((map.getZoom() ?? 4) < 8) map.setZoom(8);
@@ -243,7 +267,7 @@ export function GoogleMapView({ pins, selected, focus, radius, onSelectPin, onPi
       map.setCenter(overview);
       map.setZoom(4);
     }
-  }, [map, available, latitude, longitude, focusLat, focusLng, radius, overviewRevision]);
+  }, [map, available, latitude, longitude, focusLat, focusLng, radius, overviewRevision, keepViewport]);
 
   useEffect(() => {
     if (!map || !available || !onPick) return;

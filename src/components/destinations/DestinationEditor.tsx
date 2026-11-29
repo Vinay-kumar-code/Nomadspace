@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MapPin, X } from 'lucide-react';
-import { useCommunity, type DestinationInput } from '../../context/CommunityContext';
+import { useCommunity, type DestinationGuideInput } from '../../context/CommunityContext';
 import type { DestinationHub } from '../../types';
 import type { SearchLocation } from '../map/locationSearch';
 import { MediaPicker } from '../common/MediaPicker';
 import { Modal, TravelImage } from '../social/Primitives';
 import { storeMedia, removeMedia } from '../../lib/localMedia';
 import { normalizeMediaFile } from '../../lib/storyDrafts';
+import { destinationCategories, indiaDate, months, nearbyDuplicates } from '../../lib/destinationDiscovery';
 
 export function DestinationEditor({ place, location, onClose, onSave }: {
   place?: DestinationHub;
@@ -14,12 +15,13 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
   onClose: () => void;
   onSave: (destination: DestinationHub) => void;
 }) {
-  const { saveDestination } = useCommunity();
+  const { saveDestination, destinations } = useCommunity();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [existingCover, setExistingCover] = useState(place?.coverImage ?? '');
+  const [duplicates, setDuplicates] = useState<DestinationHub[]>([]);
 
   useEffect(() => {
     return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
@@ -46,17 +48,33 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
     const read = (key: string) => String(fields.get(key) ?? '').trim();
     const latitude = Number(read('latitude'));
     const longitude = Number(read('longitude'));
+    if (!place && !duplicates.length) {
+      const candidates = nearbyDuplicates(destinations, read('name'), read('state'), latitude, longitude);
+      if (candidates.length) { setDuplicates(candidates); return; }
+    }
+    const bestMonths = fields.getAll('bestMonths').map(Number);
+    const factDetails = { hours: read('fact-hours'), fees: read('fact-fees'), permits: read('fact-permits'),
+      accessibility: read('fact-accessibility'), arrival: read('fact-arrival') };
+    const sourceUrl = read('facts-source');
+    const checkedOn = read('facts-date');
+    const needsSource = bestMonths.length || Object.values(factDetails).some(Boolean) || sourceUrl || checkedOn;
+    if (needsSource && (!sourceUrl.startsWith('https://') || !checkedOn || checkedOn > indiaDate())) {
+      setError('Add a source with an HTTPS address and a date for the practical facts or recommended months.');
+      return;
+    }
     let uploaded: string | undefined;
     setBusy(true);
     try {
       if (photoFile) {
         uploaded = await storeMedia(photoFile);
       }
-      const input: DestinationInput = {
+      const input: DestinationGuideInput = {
         name: read('name'), state: read('state'), region: read('region') || read('state'), overview: read('overview'),
         tagline: read('tagline') || read('overview').slice(0, 120), coverImage: uploaded ?? existingCover,
         latitude, longitude, bestTimeToVisit: read('season'), openingHours: read('hours'),
         estimatedDailyBudgetInr: Number(read('budget')) || 0,
+        category: (read('category') || null) as DestinationGuideInput['category'], bestMonths,
+        facts: needsSource ? { ...factDetails, sourceUrl, checkedOn } : null,
       };
       onSave(await saveDestination(input, place?.id));
     } catch (failure) {
@@ -66,7 +84,7 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
   }
 
   return <Modal title={place ? 'Edit destination' : 'Add a destination'} onClose={() => { if (!busy) onClose(); }}>
-    <form className="sn-secondary-form" onSubmit={save}>
+    <form className="sn-secondary-form" onSubmit={save} onChange={() => { if (duplicates.length) setDuplicates([]); }}>
       <label className="sn-secondary-label">Destination name<input className="sn-field" name="name" defaultValue={place?.name} maxLength={90} required autoFocus /></label>
       <div className="sn-account-fields">
         <label className="sn-secondary-label">State or territory<input className="sn-field" name="state" defaultValue={place?.state ?? location?.state} maxLength={65} required /></label>
@@ -82,6 +100,9 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
       </fieldset>
       <label className="sn-secondary-label">Short introduction<input className="sn-field" name="tagline" defaultValue={place?.tagline} maxLength={120} /></label>
       <label className="sn-secondary-label">About the destination<textarea className="sn-field" name="overview" defaultValue={place?.overview} rows={4} maxLength={2500} required /></label>
+      <label className="sn-secondary-label">Category<select className="sn-field" name="category" defaultValue={place?.category ?? ''}>
+        <option value="">Choose a category</option>{destinationCategories.map(category => <option key={category}>{category}</option>)}
+      </select></label>
       <div className="sn-secondary-label">
         <span>Cover photo</span>
         <MediaPicker
@@ -108,8 +129,25 @@ export function DestinationEditor({ place, location, onClose, onSave }: {
         <label className="sn-secondary-label">Best time to visit<input className="sn-field" name="season" defaultValue={place?.bestTimeToVisit} maxLength={180} /></label>
       </div>
       <label className="sn-secondary-label">Estimated daily budget (₹)<input className="sn-field" name="budget" type="number" min="0" step="1" defaultValue={place?.estimatedDailyBudgetInr || ''} /></label>
+      <details className="sn-guide-editor-details">
+        <summary>Practical visitor facts</summary>
+        <div className="sn-secondary-stack">
+          {([['hours', 'Opening hours'], ['fees', 'Entry fees'], ['permits', 'Permits'], ['accessibility', 'Accessibility'], ['arrival', 'Getting there']] as const).map(([key, label]) =>
+            <label className="sn-secondary-label" key={key}>{label}<input className="sn-field" name={`fact-${key}`} maxLength={180} defaultValue={place?.facts?.[key]} /></label>)}
+          <fieldset className="sn-editor-location">
+            <legend>Recommended months</legend>
+            <div className="sn-month-picker">{months.map((month, index) => <label key={month}><input type="checkbox" name="bestMonths" value={index + 1} defaultChecked={place?.bestMonths?.includes(index + 1)} />{month.slice(0, 3)}</label>)}</div>
+          </fieldset>
+          <label className="sn-secondary-label">Source link<input className="sn-field" type="url" name="facts-source" maxLength={2048} defaultValue={place?.facts?.sourceUrl} /></label>
+          <label className="sn-secondary-label">Date checked<input className="sn-field" type="date" name="facts-date" max={indiaDate()} defaultValue={place?.facts?.checkedOn} /></label>
+        </div>
+      </details>
+      {duplicates.length > 0 && <section className="sn-panel sn-panel-padding" aria-label="Potential duplicates">
+        <h3>Is this place already listed?</h3>
+        <ul className="sn-secondary-body">{duplicates.map(match => <li key={match.id}>{match.name}, {match.state} ({match.latitude.toFixed(3)}, {match.longitude.toFixed(3)})</li>)}</ul>
+      </section>}
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
-      <div className="sn-secondary-actions"><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : place ? 'Save changes' : 'Publish destination'}</button></div>
+      <div className="sn-secondary-actions"><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : place ? 'Save changes' : duplicates.length ? 'Publish as a separate place' : 'Publish destination'}</button></div>
     </form>
   </Modal>;
 }

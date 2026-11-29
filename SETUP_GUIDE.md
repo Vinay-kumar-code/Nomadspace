@@ -36,12 +36,14 @@ Both APKs package the same screens and bundled media. Android loads them at `htt
 
 GitHub Actions builds the debug APK and publishes it as the `Nomadspace-Android-Debug-APK` artifact.
 
+Install the signed Android release from [GitHub Releases](https://github.com/Vinay-kumar-code/Nomadspace/releases) for the `com.safarnama.travel` app. It can sit beside earlier debug and preview builds. Sign in to load your server data. Each build has separate local drafts. Keep the release signing key in private storage and use the same identity for future APK updates. The certificate in `public/.well-known/assetlinks.json` enables shared links on `travel.kairova.tech` for that signing identity.
+
 ## Optional services
 
 Use the root `.env` or your build's environment variables. Keep server credentials out of `VITE_` variables because the values are included in client builds.
 
 - **Maps** — Set `VITE_GOOGLE_MAPS_API_KEY` for the website and `VITE_ANDROID_GOOGLE_MAPS_API_KEY` for Android. Enable Maps JavaScript API for live maps and Geocoding API for address searches. Allow the website's origins on the web key and `https://appassets.androidplatform.net/*` on the Android key. The built-in map supports listed destinations, a set of Indian cities, and coordinate searches when online lookup is unavailable.
-- **Sign-in** — Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Allow the website callback URL and add `safarnama://auth-callback` and `safarnama-preview://auth-callback` to the Supabase redirect allowlist for the Android builds. Review `supabase/schema.sql` for the database schema.
+- **Sign-in** — Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Add the website callback and `/auth/recover` URLs to the Supabase redirect allowlist. Add the matching `safarnama://auth-callback` and `safarnama-preview://auth-callback` URLs and their recovery query variants for Android. Review `supabase/schema.sql` for the database schema.
 - **Media storage** — The Coolify application stores uploaded files in its persistent `/app/data` volume. Use `VITE_API_URL` in the APK to connect it to a deployed instance. The local preview uses device storage when the API is disabled. Bundled destination photographs are in `public/media/`.
 
 ## Account roles

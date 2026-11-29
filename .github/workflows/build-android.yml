@@ -25,7 +25,8 @@ jobs:
       - name: Install and check shared web dependencies
         run: |
           npm ci
-          npx tsc -b
+          npm run build
+          npm run test:server
 
       - name: Setup Java 21 (Zulu)
         uses: actions/setup-java@v5

@@ -10,6 +10,8 @@ export interface StoryDraft {
   budget: string;
   tip: string;
   sticker?: string;
+  photoDescriptions?: string[];
+  publishingId?: string;
 }
 
 export interface StoryDrafts {

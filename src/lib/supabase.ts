@@ -12,6 +12,14 @@ export const isSupabaseConfigured = Boolean(
   supabaseUrl.startsWith('http')
 );
 
+export async function hasGoogleSignIn(signal: AbortSignal) {
+  if (!isSupabaseConfigured) return false;
+  const response = await fetch(new URL('/auth/v1/settings', supabaseUrl), { headers: { apikey: supabaseAnonKey }, signal });
+  if (!response.ok) return false;
+  const settings = await response.json();
+  return settings.external?.google === true;
+}
+
 // Fallback dummy client if user hasn't added .env yet, allowing the app to run smoothly
 export const supabase: SupabaseClient = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {

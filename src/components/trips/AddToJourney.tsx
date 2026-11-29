@@ -7,14 +7,16 @@ import { Modal } from '../social/Primitives';
 export function AddToJourney({ stop, onClose }: { stop: JourneyStopInput; onClose: () => void }) {
   const { journeys } = useApp();
   const { notify } = useSocial();
-  const available = journeys.trips.filter(trip => !trip.stops.some(item => samePlace(item, stop)) && trip.stops.length < 250);
+  const available = journeys.trips.filter(trip => trip.stops.length < 250);
   const [tripId, setTripId] = useState(() => available.find(trip => trip.id === journeys.current?.id)?.id ?? available[0]?.id ?? '');
   const [title, setTitle] = useState('');
   const [day, setDay] = useState('1');
   const target = journeys.trips.find(trip => trip.id === tripId);
   const canCreate = journeys.trips.length < 20;
-  const canAdd = target ? available.some(trip => trip.id === tripId) : !tripId && canCreate && Boolean(title.trim());
-  const problem = target?.stops.some(item => samePlace(item, stop)) ? 'This place is already in this journey.'
+  const duplicate = target?.stops.some(item => item.dayNumber === Number(day) && samePlace(item, stop));
+  const canAdd = !journeys.readOnly && (target ? !duplicate && available.some(trip => trip.id === tripId) : !tripId && canCreate && Boolean(title.trim()));
+  const problem = journeys.readOnly ? 'Connect to the internet to edit your journeys.'
+    : duplicate ? 'This place is already planned for that day. Choose a different day to revisit.'
     : target && target.stops.length >= 250 ? 'This journey already has 250 stops.'
     : !target && !canCreate ? 'You can keep up to 20 journeys. Choose an existing journey.' : '';
 

@@ -1,12 +1,14 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, statfs, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import Busboy from 'busboy';
 import { createState, InputError, principal, uuidPattern } from './state.mjs';
+import { withoutPhotoMetadata } from './photoPrivacy.mjs';
 
 const MiB = 1024 * 1024;
 const mediaTypes = {
@@ -116,10 +118,29 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
 
   let reserved = 0;
   let activeUploads = 0;
+  async function validateUpload(temp, mime, bytes) {
+    const file = await open(temp, 'r+');
+    try {
+      const header = Buffer.alloc(Math.min(bytes, 512));
+      await file.read(header, 0, header.length, 0);
+      if (header.length < 12 || !mediaTypes[mime][1](header)) throw new InputError('This file does not match its media type.', 415);
+      if (mime.startsWith('image/')) {
+        let cleaned;
+        try { cleaned = withoutPhotoMetadata(await readFile(temp), mime); }
+        catch { throw new InputError('This photo could not be read.', 415); }
+        if (cleaned.length > 8 * MiB) throw new InputError('File exceeds 8 MB.', 413);
+        await writeFile(temp, cleaned);
+        bytes = cleaned.length;
+      }
+      await file.sync();
+      return bytes;
+    } finally { await file.close(); }
+  }
+
   async function upload(request, account) {
     const mime = request.headers['content-type']?.split(';', 1)[0];
     if (!Object.hasOwn(mediaTypes, mime ?? '')) throw new InputError('Use a JPG, PNG, WebP, GIF, MP4, or WebM file.', 415);
-    const [limitMiB, matches] = mediaTypes[mime];
+    const [limitMiB] = mediaTypes[mime];
     const limit = limitMiB * MiB;
     const supplied = Number(request.headers['content-length']);
     if (Number.isFinite(supplied) && supplied > limit) throw new InputError(`File exceeds ${limitMiB} MB.`, 413);
@@ -140,13 +161,7 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
         else callback(null, chunk);
       } });
       await pipeline(request, cap, createWriteStream(temp, { flags: 'wx', mode: 0o600 }));
-      const file = await open(temp, 'r+');
-      try {
-        const header = Buffer.alloc(Math.min(bytes, 512));
-        await file.read(header, 0, header.length, 0);
-        if (header.length < 12 || !matches(header)) throw new InputError('This file does not match its media type.', 415);
-        await file.sync();
-      } finally { await file.close(); }
+      bytes = await validateUpload(temp, mime, bytes);
       await rename(temp, final);
       try { state.addMedia(id, account.profile.id, mime, bytes); }
       catch (error) { await unlink(final).catch(() => {}); throw error; }
@@ -158,35 +173,10 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
     }
   }
 
-  function parseMultipart(buffer, boundary) {
-    const marker = Buffer.from(`--${boundary}`);
-    const parts = [];
-    let pos = buffer.indexOf(marker);
-    while (pos !== -1) {
-      pos += marker.length;
-      if (buffer.subarray(pos, pos + 2).equals(Buffer.from('--'))) break;
-      if (buffer.subarray(pos, pos + 2).equals(Buffer.from('\r\n'))) pos += 2;
-      const next = buffer.indexOf(marker, pos);
-      if (next === -1) break;
-      const rawPart = buffer.subarray(pos, next >= 2 && buffer[next - 2] === 13 && buffer[next - 1] === 10 ? next - 2 : next);
-      const sepIdx = rawPart.indexOf('\r\n\r\n');
-      if (sepIdx !== -1) {
-        const headersText = rawPart.subarray(0, sepIdx).toString('utf8');
-        const content = rawPart.subarray(sepIdx + 4);
-        const disp = /content-disposition:[^\r\n]*filename="([^"]*)"/i.exec(headersText);
-        const typeMatch = /content-type:\s*([^\r\n;]+)/i.exec(headersText);
-        if (disp) parts.push({ filename: disp[1], contentType: typeMatch?.[1]?.trim().toLowerCase() ?? '', content });
-      }
-      pos = next;
-    }
-    return parts;
-  }
-
   async function uploadMultipart(request, account) {
-    const contentType = request.headers['content-type'] ?? '';
-    const boundaryMatch = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
-    if (!boundaryMatch) return upload(request, account);
-    const boundary = boundaryMatch[1] ?? boundaryMatch[2];
+    let parser;
+    try { parser = Busboy({ headers: request.headers, limits: { files: 7, fields: 5, fieldSize: 2048, fileSize: 60 * MiB + 1 } }); }
+    catch { throw new InputError('This upload form is invalid.'); }
     const maxTotal = 62 * MiB;
     const supplied = Number(request.headers['content-length']);
     if (Number.isFinite(supplied) && supplied > maxTotal) throw new InputError('Upload exceeds 60 MB.', 413);
@@ -194,42 +184,66 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
     const reservation = Number.isFinite(supplied) && supplied > 0 ? supplied : maxTotal;
     activeUploads++;
     reserved += reservation;
-    const saved = [];
+    const staged = [];
+    const jobs = [];
+    let committed = false;
+    let failure;
+    let total = 0;
+    const reject = error => { failure ??= error; };
     try {
       const disk = await statfs(uploads);
       if (disk.bavail * disk.bsize < reserveMiB * MiB + reserved) throw new InputError('The server is low on upload space.', 507);
-      let bytes = 0;
-      const chunks = [];
-      for await (const chunk of request) {
-        bytes += chunk.length;
-        if (bytes > maxTotal || bytes > reservation) throw new InputError('Upload exceeds 60 MB.', 413);
-        chunks.push(chunk);
-      }
-      const parts = parseMultipart(Buffer.concat(chunks), boundary);
-      if (!parts.length) throw new InputError('Choose at least one photo or video to upload.');
-      if (parts.length > 7) throw new InputError('Choose up to 7 files at once.');
-      const files = [];
-      for (const part of parts) {
-        let mime = part.contentType;
-        if (!mime || mime === 'application/octet-stream') mime = extToMime[extname(part.filename).toLowerCase()] ?? '';
-        if (!Object.hasOwn(mediaTypes, mime)) throw new InputError('Use a JPG, PNG, WebP, GIF, MP4, or WebM file.', 415);
-        const [limitMiB, matches] = mediaTypes[mime];
-        if (part.content.length < 12 || part.content.length > limitMiB * MiB) throw new InputError(`File exceeds ${limitMiB} MB.`, 413);
-        if (!matches(part.content.subarray(0, 512))) throw new InputError('This file does not match its media type.', 415);
+      parser.on('filesLimit', () => reject(new InputError('Choose up to 7 files at once.', 413)));
+      parser.on('file', (_field, stream, info) => {
+        const mime = info.mimeType === 'application/octet-stream' ? extToMime[extname(info.filename ?? '').toLowerCase()] : info.mimeType;
+        const limitMiB = mediaTypes[mime]?.[0];
+        if (!limitMiB) {
+          reject(new InputError('Use a JPG, PNG, WebP, GIF, MP4, or WebM file.', 415));
+          stream.resume();
+          return;
+        }
         const id = randomUUID();
-        const temp = join(uploads, id + '.part');
-        const final = join(uploads, id);
-        await writeFile(temp, part.content, { flag: 'wx', mode: 0o600 });
-        await rename(temp, final);
-        saved.push({ id, final });
-        state.addMedia(id, account.profile.id, mime, part.content.length);
-        files.push({ url: `/media/uploads/${id}`, mime, bytes: part.content.length });
-      }
+        const item = { id, mime, bytes: 0, temp: join(uploads, id + '.part'), final: join(uploads, id) };
+        staged.push(item);
+        const cap = new Transform({ transform(chunk, _encoding, callback) {
+          item.bytes += chunk.length;
+          if (item.bytes > limitMiB * MiB) reject(new InputError(`File exceeds ${limitMiB} MB.`, 413));
+          callback(null, failure ? undefined : chunk);
+        } });
+        stream.on('limit', () => reject(new InputError(`File exceeds ${limitMiB} MB.`, 413)));
+        jobs.push(pipeline(stream, cap, createWriteStream(item.temp, { flags: 'wx', mode: 0o600 })).catch(reject));
+      });
+      const cap = new Transform({ transform(chunk, _encoding, callback) {
+        total += chunk.length;
+        if (total > maxTotal || total > reservation) callback(new InputError('Upload exceeds 60 MB.', 413));
+        else callback(null, chunk);
+      } });
+      await new Promise((resolve, fail) => {
+        const stop = error => {
+          request.unpipe(cap);
+          request.resume();
+          cap.destroy();
+          parser.destroy(error);
+        };
+        const abort = () => stop(new InputError('Upload was interrupted.'));
+        request.once('aborted', abort);
+        cap.once('error', stop);
+        parser.once('error', error => fail(error instanceof InputError ? error : new InputError('This upload form is invalid.')));
+        parser.once('close', () => { request.off('aborted', abort); resolve(); });
+        request.pipe(cap).pipe(parser);
+      });
+      await Promise.all(jobs);
+      if (failure) throw failure;
+      if (!staged.length) throw new InputError('Choose at least one photo or video to upload.');
+      for (const item of staged) item.bytes = await validateUpload(item.temp, item.mime, item.bytes);
+      for (const item of staged) await rename(item.temp, item.final);
+      state.addMediaBatch(account.profile.id, staged);
+      committed = true;
+      const files = staged.map(({ id, mime, bytes }) => ({ url: `/media/uploads/${id}`, mime, bytes }));
       return { url: files[0].url, urls: files.map(f => f.url), files };
-    } catch (error) {
-      for (const item of saved) await unlink(item.final).catch(() => {});
-      throw error;
     } finally {
+      await Promise.all(jobs);
+      if (!committed) await Promise.all(staged.flatMap(item => [item.temp, item.final]).map(file => unlink(file).catch(() => {})));
       reserved -= reservation;
       activeUploads--;
     }
@@ -257,8 +271,12 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
     response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     try {
       const method = request.method;
-      let pathname;
-      try { pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname); }
+      let pathname, query;
+      try {
+        const url = new URL(request.url, 'http://localhost');
+        pathname = decodeURIComponent(url.pathname);
+        query = url.searchParams;
+      }
       catch { throw new InputError('Invalid URL.'); }
       const origin = request.headers.origin;
       const api = pathname.startsWith('/api/');
@@ -271,9 +289,69 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
       }
       if (api && origin && !origins.includes(origin)) throw new InputError('Request origin is not allowed.', 403);
       if ((api || mediaPath) && method === 'OPTIONS') { response.writeHead(204).end(); return; }
-      if (pathname === '/api/health' && method === 'GET') { json(response, 200, { ok: true }); return; }
+      if (pathname === '/api/health' && method === 'GET') {
+        const disk = await statfs(uploads);
+        const ok = Number.isSafeInteger(state.revision()) && disk.bavail * disk.bsize > reserveMiB * MiB;
+        json(response, ok ? 200 : 503, { ok });
+        return;
+      }
       if (pathname === '/api/bootstrap' && method === 'GET') { json(response, 200, state.snapshot(await signedIn(request, false))); return; }
+      if (pathname === '/api/catalogue' && method === 'GET') {
+        json(response, 200, { places: state.catalogue(), revision: state.catalogueRevision() });
+        return;
+      }
+      if (pathname === '/api/dashboard' && method === 'GET') {
+        const account = await signedIn(request, false);
+        const revision = state.revision();
+        json(response, 200, query.get('known') === String(revision) ? { unchanged: true, revision } : state.snapshot(account, true));
+        return;
+      }
+      if (pathname === '/api/feed' && method === 'GET') {
+        json(response, 200, state.readPage(await signedIn(request, false), query.get('before')));
+        return;
+      }
+      const story = /^\/api\/stories\/([a-f\d-]{36})(\/comments)?$/i.exec(pathname);
+      if (story && method === 'GET') {
+        const account = await signedIn(request, false);
+        json(response, 200, story[2] ? state.readPage(account, query.get('before'), story[1]) : state.story(story[1], account));
+        return;
+      }
+      const profile = /^\/api\/profiles\/([a-f\d-]{36})$/i.exec(pathname);
+      if (profile && method === 'GET') {
+        json(response, 200, state.profile(profile[1], await signedIn(request, false)));
+        return;
+      }
 
+      const sharedJourney = /^\/api\/trips\/shared\/([a-f\d-]{36})$/i.exec(pathname);
+      if (sharedJourney && method === 'GET') {
+        response.setHeader('Cache-Control', 'no-store');
+        response.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        json(response, 200, state.journeys.readShared(sharedJourney[1]));
+        return;
+      }
+      const journeyShare = /^\/api\/me\/journeyShares\/([a-f\d-]{36})$/i.exec(pathname);
+      if (journeyShare && ['GET', 'PUT', 'DELETE'].includes(method)) {
+        const account = await signedIn(request, true);
+        const [, id] = journeyShare;
+        response.setHeader('Cache-Control', 'no-store');
+        if (method === 'GET') json(response, 200, state.journeys.shareInfo(account, id));
+        else if (method === 'PUT') json(response, 200, state.journeys.share(account, id, await bodyOf(request)));
+        else json(response, 200, state.journeys.revokeShare(account, id));
+        return;
+      }
+
+      const placeCorrections = /^\/api\/destinations\/([a-z\d-]{1,85})\/corrections$/i.exec(pathname);
+      if (placeCorrections && method === 'GET') {
+        const account = await signedIn(request, true);
+        json(response, 200, state.discovery.list(placeCorrections[1], account));
+        return;
+      }
+      const placeCorrection = /^\/api\/public\/corrections\/([a-f\d-]{36})$/i.exec(pathname);
+      if (placeCorrection && method === 'PUT') {
+        const account = await signedIn(request, true);
+        json(response, 200, state.discovery.write(placeCorrection[1], await bodyOf(request), account));
+        return;
+      }
       const destPhoto = /^\/api\/destinations\/([a-z\d-]{1,80})\/photo$/i.exec(pathname);
       if (destPhoto && (method === 'GET' || method === 'HEAD')) {
         const photo = state.destinationCoverPhoto(destPhoto[1]);
@@ -306,7 +384,7 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
       if (mutation && (method === 'PUT' || method === 'DELETE')) {
         const account = await signedIn(request, true);
         state.mutate(mutation[1], mutation[2], mutation[3], method === 'PUT' ? await bodyOf(request) : {}, account, method);
-        json(response, 200, state.snapshot(account));
+        json(response, 200, state.snapshot(account, query.get('compact') === '1'));
         return;
       }
       if (api) throw new InputError('Resource not found.', 404);

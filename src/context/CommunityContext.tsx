@@ -7,8 +7,9 @@ import { useServerData } from './ServerDataContext';
 import { hasServerStorage } from '../lib/serverStorage';
 
 export type DestinationInput = Pick<DestinationHub, 'name' | 'state' | 'region' | 'overview' | 'tagline' | 'coverImage' | 'latitude' | 'longitude' | 'bestTimeToVisit' | 'openingHours' | 'estimatedDailyBudgetInr'>;
-type UpdateInput = Pick<DestinationUpdate, 'category' | 'title' | 'detail'>;
-type ListingInput = Pick<DestinationListing, 'destinationId' | 'category' | 'title' | 'detail' | 'duration' | 'priceInr' | 'contactUrl'>;
+export type DestinationGuideInput = DestinationInput & { category?: DestinationHub['category'] | null; bestMonths?: number[]; facts?: DestinationHub['facts'] | null };
+type UpdateInput = Pick<DestinationUpdate, 'category' | 'title' | 'detail' | 'sourceUrl' | 'startsOn' | 'endsOn'>;
+type ListingInput = Pick<DestinationListing, 'destinationId' | 'category' | 'title' | 'detail' | 'duration' | 'priceInr' | 'contactUrl' | 'status' | 'tourDetails'>;
 type StoredCommunity = {
   places: Array<{ place: DestinationHub; ownerId?: string }>;
   updates: DestinationUpdate[];
@@ -18,10 +19,11 @@ type Community = {
   destinations: DestinationHub[];
   updates: DestinationUpdate[];
   listings: DestinationListing[];
+  myListings: DestinationListing[];
   findManager: (id: string) => string | undefined;
   canManage: (id: string) => boolean;
-  saveDestination: (input: DestinationInput, id?: string) => Promise<DestinationHub>;
-  publishUpdate: (destinationId: string, input: UpdateInput) => Promise<void>;
+  saveDestination: (input: DestinationGuideInput, id?: string) => Promise<DestinationHub>;
+  publishUpdate: (destinationId: string, input: UpdateInput, id?: string) => Promise<void>;
   removeUpdate: (id: string) => Promise<void>;
   publishListing: (input: ListingInput, id?: string) => Promise<void>;
   removeListing: (id: string) => Promise<void>;
@@ -66,7 +68,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
     return isAdmin || (owner ? owner === profile.id : Array.isArray(assigned) && assigned.includes(id));
   }
 
-  async function saveDestination(input: DestinationInput, id?: string) {
+  async function saveDestination(input: DestinationGuideInput, id?: string) {
     if (!profile) throw new Error('Sign in to add a destination.');
     if (hasServerStorage) {
       const newId = id ?? crypto.randomUUID();
@@ -94,6 +96,8 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
       connectivityInfo: { jio: '', airtel: '', bsnl: '' },
       topSpotsCount: 0, guideCount: 0,
       ...previous, ...input, name, state: stateName, overview, id: destinationId,
+      category: input.category === null ? undefined : input.category ?? previous?.category,
+      facts: input.facts === null ? undefined : input.facts ?? previous?.facts,
       photoCredit: input.coverImage === previous?.coverImage ? previous?.photoCredit : undefined,
       slug: previous?.slug ?? `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${destinationId.slice(0, 8)}`,
       galleryImages: previous?.galleryImages ?? [],
@@ -104,12 +108,18 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
     return place;
   }
 
-  async function publishUpdate(destinationId: string, input: UpdateInput) {
-    if (hasServerStorage) { await write('public', 'updates', crypto.randomUUID(), { ...input, destinationId }); return; }
+  async function publishUpdate(destinationId: string, input: UpdateInput, id?: string) {
+    if (hasServerStorage) { await write('public', 'updates', id ?? crypto.randomUUID(), { ...input, destinationId }); return; }
     if (!profile || !canManage(destinationId)) throw new Error('Only the destination’s manager can publish updates.');
     if (!input.title.trim() || !input.detail.trim()) throw new Error('Add a title and the update details.');
-    const update = { ...input, title: input.title.trim(), detail: input.detail.trim(), destinationId, author: profile, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
-    commit({ ...state, updates: [update, ...state.updates] });
+    const previous = state.updates.find(update => update.id === id);
+    if (previous && previous.destinationId !== destinationId) throw new Error('This update no longer belongs to this destination.');
+    const update = {
+      ...input, title: input.title.trim(), detail: input.detail.trim(), destinationId,
+      author: previous?.author ?? profile, id: id ?? crypto.randomUUID(),
+      createdAt: previous?.createdAt ?? new Date().toISOString(), editedAt: previous ? new Date().toISOString() : undefined,
+    };
+    commit({ ...state, updates: [update, ...state.updates.filter(entry => entry.id !== update.id)] });
   }
 
   async function removeUpdate(id: string) {
@@ -152,7 +162,8 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
   }
 
   return <CommunityContext.Provider value={{
-    destinations, updates: state.updates, listings: state.listings, findManager, canManage,
+    destinations, updates: state.updates, listings: state.listings.filter(listing => !listing.status || listing.status === 'published'),
+    myListings: state.listings.filter(listing => listing.author.id === profile?.id), findManager, canManage,
     saveDestination, publishUpdate, removeUpdate, publishListing, removeListing,
   }}>{children}</CommunityContext.Provider>;
 }

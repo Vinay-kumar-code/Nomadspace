@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Post, Profile, DestinationHub, QAThread, Campaign, GearTag, UserRole, DestinationReview } from '../types';
+import { Post, Profile, DestinationHub, QAThread, GearTag, UserRole, DestinationReview, StoryEdit } from '../types';
 import { guestProfile } from '../lib/authHelpers';
 import { getStoredData, setStoredData } from '../lib/utils';
 import { useAuth } from './AuthContext';
@@ -18,7 +18,7 @@ interface AppContextType {
   switchRole: (role: UserRole) => void;
   posts: Post[];
   createPost: (post: Post) => Promise<void>;
-  editPost: (postId: string, caption: string, sticker?: string) => Promise<void>;
+  editPost: (postId: string, fields: StoryEdit, destination?: DestinationHub) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
   toggleLikePost: (postId: string) => void;
   toggleSavePost: (postId: string) => void;
@@ -39,7 +39,8 @@ interface AppContextType {
     visitMonth?: string;
     travelType?: 'Solo' | 'Family' | 'Couple' | 'Friends';
     travelTips?: string;
-  }) => Promise<DestinationReview>;
+  }, reviewId?: string) => Promise<DestinationReview>;
+  deleteDestinationReview: (reviewId: string) => Promise<void>;
   toggleReviewHelpful: (reviewId: string) => void;
   getReviewsForDestination: (destinationId: string) => DestinationReview[];
   isWriteReviewModalOpen: boolean;
@@ -47,17 +48,16 @@ interface AppContextType {
   reviewTargetDestination: DestinationHub | null;
   openWriteReviewModal: (dest?: DestinationHub | null) => void;
   closeWriteReviewModal: () => void;
-  openSpotOnMap: (lat: number, lng: number, spotName: string) => void;
-  selectedMapSpot: { lat: number; lng: number; spotName: string } | null;
+  openSpotOnMap: (lat: number, lng: number, spotName: string, id?: string) => void;
+  selectedMapSpot: { lat: number; lng: number; spotName: string; id?: string } | null;
   clearSelectedMapSpot: () => void;
   journeys: ReturnType<typeof useJourneys>;
   qaThreads: QAThread[];
   addQAQuestion: (title: string, destination: DestinationHub, category: QAThread['category']) => Promise<void>;
   addQAReply: (threadId: string, replyText: string) => Promise<void>;
+  acceptQAReply: (threadId: string, replyId?: string) => Promise<void>;
   upvoteQAThread: (threadId: string) => void;
   upvoteQAReply: (threadId: string, replyId: string) => void;
-  campaigns: Campaign[];
-  checkInCampaignCheckpoint: (campaignId: string, checkpointId: string) => void;
   isOffline: boolean;
 }
 
@@ -73,7 +73,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mapReturn, setMapReturn] = useState<Exclude<NavTab, 'map'>>('feed');
   const currentUser = profile ?? guestProfile;
   const activeRole = currentUser.activeRole;
-  const journeys = useJourneys();
+  const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
+  const journeys = useJourneys(isOffline);
   const [allReactions, setAllReactions] = useState<Reactions>(() => getStoredData('post_reactions', {}));
   const reactions = allReactions[currentUser.id] ?? {};
   const [basePosts, setPosts] = useState<Post[]>(() =>
@@ -96,15 +97,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const qaThreads = hasServerStorage ? snapshot?.questions ?? [] : localQuestions;
 
-  const [campaigns, setCampaigns] = useState<Campaign[]>(() => 
-    getStoredData<Campaign[]>('campaigns_cache', []).filter(campaign => !['camp-01', 'camp-02'].includes(campaign.id))
-  );
-
   const [activeTravelNote, setActiveTravelNote] = useState<Post | null>(null);
   const [activeGearModal, setActiveGearModal] = useState<GearTag | null>(null);
   const [activeDestination, setActiveDestination] = useState<DestinationHub | null>(null);
-  const [selectedMapSpot, setSelectedMapSpot] = useState<{ lat: number; lng: number; spotName: string } | null>(null);
-  const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
+  const [selectedMapSpot, setSelectedMapSpot] = useState<{ lat: number; lng: number; spotName: string; id?: string } | null>(null);
 
   // Reviews System State
   const [localReviews, setDestinationReviews] = useState<DestinationReview[]>(() =>
@@ -162,12 +158,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return post;
   }
 
-  async function editPost(id: string, caption: string, sticker?: string) {
-    if (hasServerStorage) { await write('public', 'posts', id, { caption, sticker }); return; }
+  async function editPost(id: string, fields: StoryEdit, destination?: DestinationHub) {
+    if (hasServerStorage) { await write('public', 'posts', id, fields); return; }
     const post = getOwnPost(id);
-    const text = caption.trim();
+    const text = fields.caption.trim();
     if (!text || text.length > (post.format === 'quick_tip' ? 500 : 2200)) throw new Error('Enter a story within the character limit.');
-    savePosts(basePosts.map(item => item.id === id ? { ...item, caption: text, sticker: sticker === undefined ? item.sticker : sticker || undefined } : item));
+    const edited = { ...post, ...fields, caption: text, sticker: fields.sticker || undefined, costInInr: fields.costInInr ?? undefined };
+    if (fields.destinationId !== undefined) {
+      edited.destinationId = destination?.id;
+      edited.state = destination?.state ?? '';
+      edited.region = destination?.region ?? '';
+      edited.latitude = destination?.latitude;
+      edited.longitude = destination?.longitude;
+      edited.spotName = fields.spotName?.trim() || destination?.name || 'Across India';
+      if (post.format === 'reel') edited.thumbnailUrl = destination?.coverImage;
+    }
+    savePosts(basePosts.map(item => item.id === id ? edited : item));
   }
 
   async function deletePost(id: string) {
@@ -176,8 +182,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     savePosts(basePosts.filter(item => item.id !== id));
   }
 
-  const openSpotOnMap = (lat: number, lng: number, spotName: string) => {
-    setSelectedMapSpot({ lat, lng, spotName });
+  const openSpotOnMap = (lat: number, lng: number, spotName: string, id?: string) => {
+    setSelectedMapSpot({ lat, lng, spotName, id });
     setActiveTab('map');
   };
 
@@ -275,28 +281,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const checkInCampaignCheckpoint = (campaignId: string, checkpointId: string) => {
-    setCampaigns(prev => {
-      const updated = prev.map(c => {
-        if (c.id === campaignId && c.checkpoints.some(cp => cp.id === checkpointId && !cp.isCompleted)) {
-          return {
-            ...c,
-            totalCheckins: c.totalCheckins + 1,
-            checkpoints: c.checkpoints.map(cp => {
-              if (cp.id === checkpointId) {
-                return { ...cp, isCompleted: true };
-              }
-              return cp;
-            }),
-          };
-        }
-        return c;
-      });
-      setStoredData('campaigns_cache', updated);
-      return updated;
-    });
-  };
-
   const openWriteReviewModal = (dest?: DestinationHub | null) => {
     if (dest) {
       setReviewTargetDestination(dest);
@@ -325,17 +309,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     visitMonth?: string;
     travelType?: 'Solo' | 'Family' | 'Couple' | 'Friends';
     travelTips?: string;
-  }): Promise<DestinationReview> => {
+  }, reviewId?: string): Promise<DestinationReview> => {
     if (!profile) throw new Error('Sign in to write a review.');
+    const existing = destinationReviews.find(review => reviewId ? review.id === reviewId
+      : review.destinationId === reviewData.destinationId && review.author.id === profile.id);
+    if (reviewId && (!existing || existing.destinationId !== reviewData.destinationId || existing.author.id !== profile.id)) {
+      throw new Error('Only the author can edit this review.');
+    }
     if (hasServerStorage) {
-      const id = crypto.randomUUID();
+      const id = existing?.id ?? crypto.randomUUID();
       const result = await write('public', 'reviews', id, reviewData);
-      const saved = result.reviews.find(review => review.id === id);
+      const saved = result.reviews.find(review => review.id === id || review.destinationId === reviewData.destinationId && review.author.id === profile.id);
       if (!saved) throw new Error('Could not load the saved review.');
       return saved;
     }
     const newReview: DestinationReview = {
-      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: existing?.id ?? crypto.randomUUID(),
       destinationId: reviewData.destinationId,
       destinationName: reviewData.destinationName,
       author: currentUser,
@@ -346,19 +335,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       visitMonth: reviewData.visitMonth,
       travelType: reviewData.travelType,
       travelTips: reviewData.travelTips,
-      helpfulCount: 0,
-      isHelpful: false,
-      createdAt: new Date().toISOString(),
+      helpfulCount: existing?.helpfulCount ?? 0,
+      isHelpful: existing?.isHelpful ?? false,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
 
     setDestinationReviews(prev => {
-      const updated = [newReview, ...prev];
+      const updated = [newReview, ...prev.filter(item => item.destinationId !== reviewData.destinationId || item.author.id !== profile.id)];
       setStoredData('destination_reviews_cache', updated);
       return updated;
     });
 
     return newReview;
   };
+
+  async function deleteDestinationReview(id: string) {
+    const review = destinationReviews.find(item => item.id === id);
+    if (!profile || review?.author.id !== profile.id) throw new Error('Only the author can delete this review.');
+    if (hasServerStorage) { await write('public', 'reviews', id); return; }
+    const next = localReviews.filter(item => item.id !== id);
+    setStoredData('destination_reviews_cache', next);
+    setDestinationReviews(next);
+  }
 
   const toggleReviewHelpful = (reviewId: string) => {
     if (!profile) { openAuthModal(); return; }
@@ -382,6 +380,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return updated;
     });
   };
+
+  async function acceptQAReply(threadId: string, replyId?: string) {
+    if (!profile) throw new Error('Sign in to manage your answers.');
+    if (hasServerStorage) { await write('public', 'acceptedAnswers', threadId, replyId ? { replyId } : undefined); return; }
+    const question = localQuestions.find(thread => thread.id === threadId);
+    if (question?.author.id !== profile.id || (replyId && !question.replies.some(reply => reply.id === replyId))) {
+      throw new Error('Choose a reply to your own question.');
+    }
+    const next = localQuestions.map(thread => thread.id === threadId
+      ? { ...thread, acceptedReplyId: replyId, status: replyId ? 'resolved' as const : 'active' as const } : thread);
+    setStoredData('qa_cache', next);
+    setQaThreads(next);
+  }
 
   return (
     <AppContext.Provider
@@ -410,6 +421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveDestination,
         destinationReviews,
         addDestinationReview,
+        deleteDestinationReview,
         toggleReviewHelpful,
         getReviewsForDestination,
         isWriteReviewModalOpen,
@@ -424,10 +436,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         qaThreads,
         addQAQuestion,
         addQAReply,
+        acceptQAReply,
         upvoteQAThread,
         upvoteQAReply,
-        campaigns,
-        checkInCampaignCheckpoint,
         isOffline,
       }}
     >

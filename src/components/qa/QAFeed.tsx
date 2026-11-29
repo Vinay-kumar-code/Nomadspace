@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { MapPin, MessageCircle, Plus, Search, Send, ShieldCheck, ThumbsUp } from 'lucide-react';
+import { Check, MapPin, MessageCircle, Plus, Search, Send, ShieldCheck, ThumbsUp } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useCommunity } from '../../context/CommunityContext';
 import { useAuth } from '../../context/AuthContext';
@@ -7,11 +7,12 @@ import { matchesSearch, normalizeSearch, timeAgo } from '../../lib/utils';
 import type { QAThread } from '../../types';
 import { DestinationPicker } from '../common/DestinationPicker';
 import { EmptyState, Modal, TravelImage } from '../social/Primitives';
+import { ReportContent } from '../social/ReportContent';
 
 const categories: QAThread['category'][] = ['Road Conditions', 'Safety', 'Food & Stays', 'Permits & Weather', 'Local Culture'];
 
 export function QAFeed() {
-  const { qaThreads, addQAQuestion, addQAReply, upvoteQAThread, upvoteQAReply, currentUser } = useApp();
+  const { qaThreads, addQAQuestion, addQAReply, upvoteQAThread, upvoteQAReply, acceptQAReply, currentUser } = useApp();
   const { destinations } = useCommunity();
   const { profile, openAuthModal } = useAuth();
   const [category, setCategory] = useState<QAThread['category'] | ''>('');
@@ -29,7 +30,7 @@ export function QAFeed() {
 
   const terms = normalizeSearch(query).split(' ').filter(Boolean);
   const filtersActive = Boolean(terms.length || category || unanswered);
-  const threads = qaThreads.filter(thread => (!unanswered || thread.replies.length === 0) &&
+  const threads = qaThreads.filter(thread => (!unanswered || !thread.acceptedReplyId) &&
     (!category || thread.category === category) && matchesSearch(terms, thread.title, thread.destinationName, thread.category));
 
   function clearFilters() { setQuery(''); setCategory(''); setUnanswered(false); }
@@ -69,6 +70,15 @@ export function QAFeed() {
     } finally { setPendingReplies(previous => previous.filter(id => id !== threadId)); }
   }
 
+  async function chooseAnswer(threadId: string, replyId?: string) {
+    if (pendingReplies.includes(threadId)) return;
+    setPendingReplies(previous => [...previous, threadId]);
+    setReplyErrors(previous => ({ ...previous, [threadId]: '' }));
+    try { await acceptQAReply(threadId, replyId); }
+    catch (error) { setReplyErrors(previous => ({ ...previous, [threadId]: error instanceof Error ? error.message : 'Could not save this answer.' })); }
+    finally { setPendingReplies(previous => previous.filter(id => id !== threadId)); }
+  }
+
   return <section className="sn-secondary-page sn-qa-page" aria-labelledby="qa-title">
     <header className="sn-page-heading">
       <div><h1 id="qa-title">Travel Q&amp;A<span>.</span></h1><p>Ask local guides and fellow travelers about your next stop.</p></div>
@@ -93,13 +103,22 @@ export function QAFeed() {
         <div className="sn-secondary-actions">
           <button className="sn-vote" aria-label="Upvote question" aria-pressed={Boolean(thread.isUpvoted)} onClick={() => upvoteQAThread(thread.id)}><ThumbsUp size={16} />{thread.upvotesCount}</button>
           <span className="sn-meta"><MessageCircle size={16} />{thread.repliesCount} {thread.repliesCount === 1 ? 'reply' : 'replies'}</span>
+          {thread.acceptedReplyId && <span className="sn-meta"><Check size={15} /> Answered</span>}
+          {thread.author.id !== profile?.id && <ReportContent kind="questions" id={thread.id} />}
         </div>
         {thread.replies.length > 0 && <div className="sn-qa-replies">
-          {thread.replies.map(item => <div className="sn-qa-reply" key={item.id}>
+          {[...thread.replies].sort((a, b) => Number(b.id === thread.acceptedReplyId) - Number(a.id === thread.acceptedReplyId)).map(item => <div className="sn-qa-reply" key={item.id}>
             <div className="sn-qa-author"><TravelImage src={item.author.avatarUrl} alt="" className="sn-avatar" /><strong>{item.author.fullName}</strong><span>{timeAgo(item.createdAt)}</span></div>
             {item.isVerifiedLocalReply && <span className="sn-meta"><ShieldCheck size={15} /> Verified guide</span>}
+            {item.id === thread.acceptedReplyId && <span className="sn-meta"><Check size={15} /> Accepted answer</span>}
             <p>{item.replyText}</p>
-            <button className="sn-vote" aria-label="Upvote reply" aria-pressed={Boolean(item.isUpvoted)} onClick={() => upvoteQAReply(thread.id, item.id)}><ThumbsUp size={15} />{item.upvotesCount}</button>
+            <div className="sn-secondary-actions">
+              <button className="sn-vote" aria-label="Upvote reply" aria-pressed={Boolean(item.isUpvoted)} onClick={() => upvoteQAReply(thread.id, item.id)}><ThumbsUp size={15} />{item.upvotesCount}</button>
+              {thread.author.id === profile?.id && <button type="button" className="sn-community-link" disabled={pendingReplies.includes(thread.id)}
+                onClick={() => void chooseAnswer(thread.id, thread.acceptedReplyId === item.id ? undefined : item.id)}>
+                {thread.acceptedReplyId === item.id ? 'Unmark answer' : 'Accept answer'}
+              </button>}
+            </div>
           </div>)}
         </div>}
         {profile ? <form className="sn-qa-reply-form" onSubmit={event => reply(event, thread.id)}>

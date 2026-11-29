@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { Smile } from 'lucide-react';
 import { useSocial } from '../../context/SocialContext';
+import type { ProfileMention } from '../../types';
 
 export const travelStickers = {
   Mountains: '⛰️', 'Beach day': '🏖️', 'Food stop': '🍲', Heritage: '🏛️', 'On the road': '🛺', 'Hidden gem': '💎',
@@ -35,7 +36,7 @@ export function listTags(text: string) {
   return [...text.matchAll(/(?:^|[^\p{L}\p{N}_@#])#([\p{L}\p{N}_]{1,32})/gu)].map(match => match[1].toLowerCase());
 }
 
-export function RichText({ text }: { text: string }) {
+export function RichText({ text, mentions }: { text: string; mentions?: ProfileMention[] }) {
   const { profiles, openProfile, openTopic } = useSocial();
   const fragments = [];
   let cursor = 0;
@@ -43,8 +44,9 @@ export function RichText({ text }: { text: string }) {
     const start = match.index + match[1].length;
     const end = match.index + match[0].length;
     const tag = match[3].toLowerCase();
-    const people = match[2] === '@' ? profiles.filter(person => person.username.toLowerCase() === tag) : [];
-    const link = match[2] === '#' ? () => openTopic(tag) : people.length === 1 ? () => openProfile(people[0].id) : undefined;
+    const people = match[2] === '@' && mentions === undefined ? profiles.filter(person => person.username.toLowerCase() === tag) : [];
+    const profileId = mentions?.find(mention => mention.handle === tag)?.id ?? (people.length === 1 ? people[0].id : undefined);
+    const link = match[2] === '#' ? () => openTopic(tag) : profileId ? () => openProfile(profileId) : undefined;
     fragments.push(text.slice(cursor, start));
     fragments.push(link ? <button type="button" className="sn-social-token" onClick={link} key={start}>{text.slice(start, end)}</button>
       : text.slice(start, end));

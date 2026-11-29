@@ -59,9 +59,17 @@ internal class BundledWebClient(
             request.requestHeaders.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value,
             request.method == "HEAD"
         )
+        if (path.endsWith(".webp") && path.startsWith("/media/destinations/") && isSafePath(path)) {
+            val stream = runCatching { assets.open("web$path") }.getOrNull()
+            if (stream != null) {
+                if (request.method == "HEAD") stream.close()
+                return WebResourceResponse("image/webp", null, if (request.method == "HEAD") ByteArrayInputStream(byteArrayOf()) else stream)
+            }
+        }
         val bundled = assetLoader.shouldInterceptRequest(request.url)
-        if (bundled != null) return bundled
-        if (apiOrigin != null && (path.startsWith("/media/") || path.startsWith("/api/")) &&
+        if (bundled?.data != null) return bundled
+        if (apiOrigin != null && isSafePath(path) &&
+            (path.startsWith("/media/destinations/") || path.startsWith("/api/destinations/")) &&
             (request.method == "GET" || request.method == "HEAD")
         ) {
             return streamFromApi(request)
@@ -69,12 +77,15 @@ internal class BundledWebClient(
         return emptyResponse(404, "Not Found")
     }
 
+    private fun isSafePath(path: String): Boolean = path.split('/').drop(1).all { it.isNotEmpty() && it != "." && it != ".." && '\\' !in it }
+
     private fun streamFromApi(request: WebResourceRequest): WebResourceResponse {
         val base = apiOrigin ?: return emptyResponse(404, "Not Found")
         val path = request.url.encodedPath ?: return emptyResponse(404, "Not Found")
         val query = request.url.encodedQuery?.let { "?$it" } ?: ""
+        var upstream: HttpURLConnection? = null
         return runCatching {
-            val connection = (URL("$base$path$query").openConnection() as HttpURLConnection).apply {
+            val connection = (URL("$base$path$query").openConnection() as HttpURLConnection).also { upstream = it }.apply {
                 requestMethod = request.method
                 instanceFollowRedirects = false
                 connectTimeout = 8_000
@@ -83,7 +94,11 @@ internal class BundledWebClient(
                     ?.value?.let { setRequestProperty("Range", it) }
             }
             val status = connection.responseCode
-            val reason = connection.responseMessage.ifBlank { if (status == 206) "Partial Content" else "OK" }
+            if (status !in 200..299) {
+                connection.disconnect()
+                return if (status == 404) emptyResponse(404, "Not Found") else emptyResponse(502, "Upstream Unavailable")
+            }
+            val reason = connection.responseMessage?.takeIf { it.isNotBlank() } ?: if (status == 206) "Partial Content" else "OK"
             val contentType = connection.contentType ?: "application/octet-stream"
             val mime = contentType.substringBefore(';').trim()
             val encoding = contentType.substringAfter("charset=", "").substringBefore(';').trim().ifEmpty { null }
@@ -96,11 +111,15 @@ internal class BundledWebClient(
                 connection.disconnect()
                 ByteArrayInputStream(byteArrayOf())
             } else {
-                val raw = if (status in 200..299) connection.inputStream else connection.errorStream
-                raw ?: ByteArrayInputStream(byteArrayOf())
+                object : FilterInputStream(connection.inputStream) {
+                    override fun close() {
+                        try { super.close() } finally { connection.disconnect() }
+                    }
+                }
             }
             WebResourceResponse(mime, encoding, status, reason, headers, stream)
         }.getOrElse {
+            upstream?.disconnect()
             emptyResponse(502, "Upstream Unavailable")
         }
     }

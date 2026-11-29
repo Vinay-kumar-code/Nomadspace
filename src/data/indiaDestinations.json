@@ -609,6 +609,19 @@
       "source": "https://commons.wikimedia.org/wiki/File:Munnar_Overview.jpg",
       "license": "CC BY-SA 4.0",
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+    },
+    "category": "Mountains",
+    "bestMonths": [
+      10,
+      11,
+      12,
+      1,
+      2,
+      3
+    ],
+    "facts": {
+      "sourceUrl": "https://www.keralatourism.org/adventure-tourism/trekking",
+      "checkedOn": "2026-11-28"
     }
   },
   {
@@ -1419,6 +1432,20 @@
       "source": "https://commons.wikimedia.org/wiki/File:Manali_City.jpg",
       "license": "CC BY-SA 4.0",
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+    },
+    "category": "Mountains",
+    "bestMonths": [
+      4,
+      5,
+      6,
+      7,
+      10,
+      11,
+      12
+    ],
+    "facts": {
+      "sourceUrl": "https://himachaltourism.gov.in/destination/manali/",
+      "checkedOn": "2026-11-28"
     }
   },
   {
@@ -5530,18 +5557,24 @@
     "slug": "mukutmanipur",
     "name": "Mukutmanipur",
     "state": "West Bengal",
-    "latitude": 23.075,
-    "longitude": 87.317,
+    "latitude": 22.963881,
+    "longitude": 86.788942,
     "tagline": "Kangsabati and Kumari river dam surrounded by hills",
     "overview": "Bishnupur (; Bengali: [biʃnupur]; alternatively spelled as Vishnupur) is a city and a municipality in Bankura district, West Bengal, India. It has terracotta temples built by the Malla rulers, historic Radha Krishna temples built during 1600–1800 CE and the Baluchari sarees.",
-    "coverImage": "/media/destinations/mukutmanipur.webp",
+    "coverImage": "/media/destinations/mukutmanipur-v2.webp",
     "sourceUrl": "https://en.wikipedia.org/wiki/Bishnupur_(West_Bengal)",
     "photoCredit": {
-      "author": "Pdhang",
-      "source": "https://commons.wikimedia.org/wiki/File:RadhaShyam.jpg",
-      "license": "CC BY-SA 3.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
-    }
+      "author": "ARI",
+      "source": "https://commons.wikimedia.org/wiki/File:Mukutmanipur_Dam_in_the_Evening.jpg",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/"
+    },
+    "facts": {
+      "arrival": "Take a bus or taxi from Bankura.",
+      "sourceUrl": "https://bankura.gov.in/tourist-place/mukutmanipur/",
+      "checkedOn": "2026-11-28"
+    },
+    "category": "Nature"
   },
   {
     "id": "dest-mirik",
@@ -5782,18 +5815,32 @@
     "slug": "pirotan-island",
     "name": "Pirotan Island",
     "state": "Gujarat",
-    "latitude": 23.583806,
-    "longitude": 72.132686,
+    "latitude": 22.6008,
+    "longitude": 69.9553,
     "tagline": "Marine National Park coral island in the Gulf of Kutch",
     "overview": "The Sun Temple of Modhera is a Hindu temple dedicated to the solar deity Surya, located in the village of Modhera in Mehsana district, Gujarat, India. The temple is situated on the bank of the river Pushpavati, and was constructed in the 11th century during the reign of Bhima I and Karna I of the Chaulukya dynasty.",
-    "coverImage": "/media/destinations/pirotan-island.webp",
+    "coverImage": "/media/destinations/pirotan-island-v2.webp",
     "sourceUrl": "https://en.wikipedia.org/wiki/Sun_Temple,_Modhera",
     "photoCredit": {
-      "author": "Musafir kanya",
-      "source": "https://commons.wikimedia.org/wiki/File:Surya_mandhir.jpg",
+      "author": "S Ballal",
+      "source": "https://commons.wikimedia.org/wiki/File:Pirotan_top.jpg",
       "license": "CC BY-SA 4.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
-    }
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/"
+    },
+    "facts": {
+      "arrival": "Reach Pirotan by boat from Bedi Port. Check access with the forest department before leaving.",
+      "sourceUrl": "https://jamnagar.nic.in/tourist-place/marine-national-park-pirotan/",
+      "checkedOn": "2026-11-28"
+    },
+    "bestMonths": [
+      10,
+      11,
+      12,
+      1,
+      2,
+      3
+    ],
+    "category": "Wildlife"
   },
   {
     "id": "dest-dandi",
@@ -6189,6 +6236,12 @@
       "source": "https://commons.wikimedia.org/wiki/File:Eravikulam_National_Park_(49444006652).jpg",
       "license": "CC BY 2.0",
       "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+    },
+    "category": "Wildlife",
+    "facts": {
+      "sourceUrl": "https://www.keralatourism.org/destination/eravikulam-national-park/319/",
+      "checkedOn": "2026-11-28",
+      "hours": "The park closes for Nilgiri tahr calving early in the year. Confirm current dates with the park before visiting."
     }
   },
   {
@@ -8090,13 +8143,13 @@
     "longitude": 79.1325,
     "tagline": "Gold-foil spiritual park in Malaikodi near Vellore",
     "overview": "Vellore (Tamil: ['ʋeːluːɾ] WAY-loor), also spelled Velur, is a city and municipal corporation in the Indian state of Tamil Nadu. It is the administrative headquarters of Vellore district.",
-    "coverImage": "/media/destinations/golden-temple-sripuram.webp",
+    "coverImage": "/media/destinations/golden-temple-sripuram-v2.webp",
     "sourceUrl": "https://en.wikipedia.org/wiki/Vellore",
     "photoCredit": {
-      "author": "Karthik Easvur",
-      "source": "https://commons.wikimedia.org/wiki/File:Javadi_Hills.jpg",
-      "license": "CC BY-SA 4.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+      "author": "Dsudhakar555",
+      "source": "https://commons.wikimedia.org/wiki/File:Sripuram_Temple_Full_View.jpg",
+      "license": "Public domain",
+      "licenseUrl": "https://commons.wikimedia.org/wiki/Template:PD-self"
     }
   },
   {
@@ -11902,8 +11955,8 @@
     "slug": "tiruchanoor-padmavathi-temple",
     "name": "Tiruchanoor Padmavathi Temple",
     "state": "Andhra Pradesh",
-    "latitude": 13.68325,
-    "longitude": 79.347194,
+    "latitude": 13.608,
+    "longitude": 79.45,
     "tagline": "Sacred Alamelu Mangapuram shrine five km from Tirupati",
     "overview": "Padmavati Temple is a Hindu temple to the deity Padmavati (Alamelu Mangamma or Alarmel Mangai), the consort of Venkanna, in Tiruchanur, Tirupati district, Andhra Pradesh, India. The temple is under the administration of Tirumala Tirupati Devasthanams.",
     "coverImage": "/media/destinations/tiruchanoor-padmavathi-temple.webp",
@@ -11913,7 +11966,13 @@
       "source": "https://commons.wikimedia.org/wiki/File:Padmavathi_Ammavari_Temple.JPG",
       "license": "CC BY-SA 3.0",
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
-    }
+    },
+    "facts": {
+      "arrival": "Tiruchanoor is about 5 km from Tirupati.",
+      "sourceUrl": "https://www.tirumala.org/Documents/201911251518133862.pdf",
+      "checkedOn": "2026-11-28"
+    },
+    "category": "Heritage"
   },
   {
     "id": "dest-surendrapuri",
@@ -12316,8 +12375,8 @@
     "slug": "durgiana-temple-amritsar",
     "name": "Durgiana Temple, Amritsar",
     "state": "Punjab",
-    "latitude": 31.64,
-    "longitude": 74.86,
+    "latitude": 31.628574,
+    "longitude": 74.867343,
     "tagline": "Silver-doored lake temple echoing the Golden Temple’s architecture",
     "overview": "Durgiana Temple or Shri Durgiana Mandir is a Hindu temple situated in the city of Amritsar in Punjab, India. Though a Hindu temple, its architecture is similar to the Sikh Harmandir Sahib (Golden Temple).",
     "coverImage": "/media/destinations/durgiana-temple-amritsar.webp",
@@ -12327,7 +12386,13 @@
       "source": "https://commons.wikimedia.org/wiki/File:Many_of_the_locals_we_had_spoken_to_were_delighted_that_the_Govt_has_sanctioned_funds_for_renovation_of_this_temple_(38049489065).jpg",
       "license": "CC BY 2.0",
       "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
-    }
+    },
+    "facts": {
+      "arrival": "The district tourism office lists Amritsar Railway Station as the closest station, about 700 metres away.",
+      "sourceUrl": "https://amritsar.nic.in/tourist-place/durgianatemple/",
+      "checkedOn": "2026-11-28"
+    },
+    "category": "Heritage"
   },
   {
     "id": "dest-salasar-balaji-temple",

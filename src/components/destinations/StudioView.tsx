@@ -5,20 +5,22 @@ import { useAuth } from '../../context/AuthContext';
 import { useCommunity } from '../../context/CommunityContext';
 import { useSocial } from '../../context/SocialContext';
 import { accountLabels } from '../../lib/authHelpers';
-import type { DestinationHub, DestinationListing } from '../../types';
+import type { DestinationHub, DestinationListing, ListingStatus, TourDetails } from '../../types';
 import { DestinationPicker } from '../common/DestinationPicker';
 import { UpdateEditor } from './UpdateEditor';
 import { DestinationEditor } from './DestinationEditor';
 import { ListingCard, UpdateCard } from './CommunityCards';
 import { EmptyState, Modal } from '../social/Primitives';
+import { EditorialStudio } from './EditorialStudio';
 
 const businessCategories: DestinationListing['category'][] = ['Hotel or stay', 'Travel agency', 'Food and drink', 'Local service'];
 
-function ListingEditor({ tour, listing, onClose, onSave }: { tour: boolean; listing?: DestinationListing; onClose: () => void; onSave: () => void }) {
+function ListingEditor({ tour, listing, onClose, onSave }: { tour: boolean; listing?: DestinationListing; onClose: () => void; onSave: (status: ListingStatus) => void }) {
   const { destinations, publishListing } = useCommunity();
   const [destinationId, setDestinationId] = useState(listing?.destinationId ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<ListingStatus>(listing?.status ?? (listing ? 'published' : 'draft'));
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -26,14 +28,18 @@ function ListingEditor({ tour, listing, onClose, onSave }: { tour: boolean; list
     const values = new FormData(event.currentTarget);
     const read = (key: string) => String(values.get(key) ?? '').trim();
     const price = read('price');
+    setError('');
     try {
       await publishListing({
         destinationId: read('destination'),
         category: tour ? 'Tour package' : read('category') as DestinationListing['category'],
         title: read('title'), detail: read('detail'), duration: tour ? read('duration') : undefined,
-        priceInr: price ? Number(price) : undefined, contactUrl: read('website') || undefined,
+        priceInr: price ? Number(price) : undefined, contactUrl: read('website') || undefined, status,
+        tourDetails: tour ? { departureDate: read('departure'), meetingPoint: read('meetingPoint'),
+          priceBasis: (read('priceBasis') || undefined) as TourDetails['priceBasis'],
+          included: read('included'), accessibility: read('accessibility') } : undefined,
       }, listing?.id);
-      onSave();
+      onSave(status);
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save this listing.'); }
     finally { setBusy(false); }
   }
@@ -48,8 +54,20 @@ function ListingEditor({ tour, listing, onClose, onSave }: { tour: boolean; list
         <label className="sn-secondary-label">Starting price (₹)<input className="sn-field" name="price" type="number" min="0" step="1" defaultValue={listing?.priceInr} /></label>
       </div>
       <label className="sn-secondary-label">Website or booking link<input className="sn-field" name="website" type="url" placeholder="https://…" defaultValue={listing?.contactUrl} /></label>
+      {tour && <details className="sn-secondary-stack"><summary>Tour details</summary><div className="sn-secondary-stack">
+        <label className="sn-secondary-label">Departure date<input className="sn-field" name="departure" type="date" defaultValue={listing?.tourDetails?.departureDate} /></label>
+        <label className="sn-secondary-label">Meeting point<input className="sn-field" name="meetingPoint" maxLength={150} defaultValue={listing?.tourDetails?.meetingPoint} /></label>
+        <label className="sn-secondary-label">Price basis<select className="sn-field" name="priceBasis" defaultValue={listing?.tourDetails?.priceBasis ?? ''}>
+          <option value="">Choose if applicable</option><option>Per person</option><option>Per group</option><option>Per night</option>
+        </select></label>
+        <label className="sn-secondary-label">Included<textarea className="sn-field" name="included" rows={3} maxLength={600} defaultValue={listing?.tourDetails?.included} /></label>
+        <label className="sn-secondary-label">Accessibility<textarea className="sn-field" name="accessibility" rows={2} maxLength={300} defaultValue={listing?.tourDetails?.accessibility} /></label>
+      </div></details>}
+      <label className="sn-secondary-label">Visibility<select className="sn-field" value={status} onChange={event => setStatus(event.target.value as ListingStatus)}>
+        <option value="draft">Draft</option><option value="published">Published</option>{listing && <option value="paused">Paused</option>}
+      </select></label>
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
-      <div className="sn-secondary-actions"><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : listing ? 'Save changes' : 'Publish listing'}</button></div>
+      <div className="sn-secondary-actions"><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : status === 'published' ? 'Publish listing' : 'Save listing'}</button></div>
     </form>
   </Modal>;
 }
@@ -59,21 +77,33 @@ type Editor = { type: 'place'; place?: DestinationHub } | { type: 'update'; plac
 export function StudioView() {
   const { profile, openAuthModal } = useAuth();
   const { setActiveTab, setActiveDestination } = useApp();
-  const { destinations, canManage, updates, listings, removeListing, removeUpdate } = useCommunity();
+  const { destinations, canManage, updates, myListings, removeListing, removeUpdate, publishListing } = useCommunity();
   const { notify } = useSocial();
   const [editor, setEditor] = useState<Editor>();
   const [remove, setRemove] = useState<{ id: string; title: string; type: 'listing' | 'update' }>();
   const [removing, setRemoving] = useState(false);
+  const [preview, setPreview] = useState<DestinationListing>();
+  const [savingStatus, setSavingStatus] = useState(false);
   if (!profile) return <section className="sn-secondary-page">
     <EmptyState title="Sign in to manage your work" description="Create destination pages, publish tours, or list your business." action={<button className="sn-button" onClick={() => openAuthModal()}>Sign in</button>} />
   </section>;
   const managed = destinations.filter(place => canManage(place.id));
   const managedIds = new Set(managed.map(place => place.id));
-  const ownListings = listings.filter(listing => listing.author.id === profile.id);
   const ownUpdates = updates.filter(update => managedIds.has(update.destinationId));
   const tour = profile.activeRole === 'local_guide';
   const canList = tour || profile.activeRole === 'business';
   function done(message: string) { setEditor(undefined); notify(message); }
+
+  async function setListingStatus(listing: DestinationListing, status: ListingStatus) {
+    if (savingStatus) return;
+    setSavingStatus(true);
+    try {
+      const { destinationId, category, title, detail, duration, priceInr, contactUrl, tourDetails } = listing;
+      await publishListing({ destinationId, category, title, detail, duration, priceInr, contactUrl, tourDetails, status }, listing.id);
+      notify(status === 'published' ? 'Listing published.' : 'Listing paused.');
+    } catch (failure) { notify(failure instanceof Error ? failure.message : 'Could not change listing visibility.'); }
+    finally { setSavingStatus(false); }
+  }
 
   return <section className="sn-secondary-page sn-studio" aria-labelledby="studio-title">
     <header className="sn-page-heading"><div><h1 id="studio-title">Publishing studio<span>.</span></h1><p>{profile.activeRole === 'admin' || profile.activeRole === 'creator' ? profile.fullName : accountLabels[profile.activeRole]}</p></div></header>
@@ -91,10 +121,18 @@ export function StudioView() {
           </div>
         </article>)}</div> : <p className="sn-panel sn-panel-padding sn-secondary-body">Destinations you add or are assigned to manage will appear here.</p>}
       </section>
-      {(canList || ownListings.length > 0) && <section className="sn-secondary-stack" aria-label="Your listings">
+      <EditorialStudio managed={managed} />
+      {(canList || myListings.length > 0) && <section className="sn-secondary-stack" aria-label="Your listings">
         <div className="sn-row-heading"><h2>{tour ? 'Tour packages' : 'Business listings'}</h2>{canList && <button className="sn-button" onClick={() => setEditor({ type: 'listing', tour })}><Building2 size={16} />{tour ? 'New tour' : 'New listing'}</button>}</div>
-        {ownListings.length ? <div className="sn-community-grid">{ownListings.map(listing => <div className="sn-studio-item" key={listing.id}><ListingCard listing={listing} showDestination /><div className="sn-secondary-actions">
+        {myListings.length ? <div className="sn-community-grid">{myListings.map(listing => <div className="sn-studio-item" key={listing.id}>
+          <p className="sn-meta">{listing.status === 'draft' ? 'Draft' : listing.status === 'paused' ? 'Paused' : 'Published'}</p>
+          <ListingCard listing={listing} showDestination preview /><div className="sn-secondary-actions">
           {(listing.category === 'Tour package' ? tour : profile.activeRole === 'business') && <button className="sn-button secondary" onClick={() => setEditor({ type: 'listing', tour: listing.category === 'Tour package', listing })}><Pencil size={15} /> Edit</button>}
+          <button type="button" className="sn-community-link" onClick={() => setPreview(listing)}>Preview</button>
+          {(listing.category === 'Tour package' ? tour : profile.activeRole === 'business') && <button type="button" className="sn-community-link" disabled={savingStatus}
+            onClick={() => void setListingStatus(listing, listing.status === 'paused' || listing.status === 'draft' ? 'published' : 'paused')}>
+            {listing.status === 'paused' || listing.status === 'draft' ? 'Publish' : 'Pause'}
+          </button>}
           <button className="sn-icon" aria-label={`Remove ${listing.title}`} onClick={() => setRemove({ id: listing.id, title: listing.title, type: 'listing' })}><Trash2 size={16} /></button>
         </div></div>)}</div> : <p className="sn-panel sn-panel-padding sn-secondary-body">Listings appear on the destination’s page and in Explore search.</p>}
       </section>}
@@ -104,7 +142,9 @@ export function StudioView() {
     </div>
     {editor?.type === 'place' && <DestinationEditor place={editor.place} onClose={() => setEditor(undefined)} onSave={() => done('Destination saved.')} />}
     {editor?.type === 'update' && <UpdateEditor destination={editor.place} onClose={() => setEditor(undefined)} onSave={() => done('Update published.')} />}
-    {editor?.type === 'listing' && <ListingEditor tour={editor.tour} listing={editor.listing} onClose={() => setEditor(undefined)} onSave={() => done('Listing published.')} />}
+    {editor?.type === 'listing' && <ListingEditor tour={editor.tour} listing={editor.listing} onClose={() => setEditor(undefined)}
+      onSave={status => done(status === 'published' ? 'Listing published.' : 'Listing saved.')} />}
+    {preview && <Modal title="Listing preview" onClose={() => setPreview(undefined)}><div className="sn-secondary-form"><ListingCard listing={preview} preview /></div></Modal>}
     {remove && <Modal title="Remove from publication?" onClose={() => { if (!removing) setRemove(undefined); }}>
       <div className="sn-secondary-form"><p>{remove.title} will be removed from its destination page.</p><div className="sn-secondary-actions">
         <button className="sn-button secondary" disabled={removing} onClick={() => setRemove(undefined)}>Cancel</button>

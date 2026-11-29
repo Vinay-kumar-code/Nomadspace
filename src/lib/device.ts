@@ -12,7 +12,9 @@ declare global {
 
 export const isNative = typeof window !== 'undefined' && Boolean(window.nomadspaceNative);
 let androidAuthRedirect = 'safarnama://auth-callback';
+let androidVersion: { versionName: string; versionCode: number } | undefined;
 export const getAndroidAuthRedirect = () => androidAuthRedirect;
+export const getAndroidVersion = () => androidVersion;
 
 type NativeAction =
   | { action: 'ready' }
@@ -35,6 +37,10 @@ export function nativeAction(request: NativeAction): Promise<void> {
       pending.delete(result.id);
       if (typeof result.authRedirect === 'string' && /^safarnama(-preview)?:\/\/auth-callback$/.test(result.authRedirect)) {
         androidAuthRedirect = result.authRedirect;
+      }
+      if (typeof result.versionName === 'string' && Number.isInteger(result.versionCode)) {
+        androidVersion = { versionName: result.versionName, versionCode: result.versionCode };
+        window.dispatchEvent(new Event('nomadspace:version'));
       }
       if (result.ok) call.resolve();
       else call.reject(new Error(result.error || 'The action could not be completed'));

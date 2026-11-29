@@ -6,9 +6,14 @@ import { hasServerStorage } from '../../lib/serverStorage';
 import { accountLabels, isAccountType } from '../../lib/authHelpers';
 import { removeMedia, storeMedia } from '../../lib/localMedia';
 import { normalizeMediaFile } from '../../lib/storyDrafts';
-import type { AccountType, Profile } from '../../types';
+import type { AccountType, Profile, PublicProfileField } from '../../types';
+import { AndroidAbout } from '../common/AndroidAbout';
 import { MediaPicker } from '../common/MediaPicker';
 import { Modal, ProfileAvatar } from '../social/Primitives';
+
+const publicFields: { id: PublicProfileField; label: string }[] = [
+  { id: 'homeCity', label: 'Home city' }, { id: 'bio', label: 'Bio' }, { id: 'languagesSpoken', label: 'Languages spoken' },
+];
 
 export function OnboardingModal() {
   const { isOnboardingOpen, profile } = useAuth();
@@ -24,6 +29,18 @@ function ProfileEditor({ profile }: { profile: Profile }) {
   const [avatar, setAvatar] = useState(profile.avatarUrl);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
+  const [visitor, setVisitor] = useState<Profile>();
+
+  function readProfile(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const read = (key: string) => String(data.get(key) ?? '').trim();
+    const visible = publicFields.map(field => field.id).filter(field => data.has('public-' + field));
+    return {
+      fullName: read('name'), username: read('username').toLowerCase(), bio: read('bio'), homeCity: read('city'),
+      languagesSpoken: [...new Set(read('languages').split(',').map(language => language.trim()).filter(Boolean))],
+      activeRole: (read('account') || profile.activeRole) as AccountType, publicFields: visible,
+    };
+  }
 
   useEffect(() => {
     return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
@@ -45,31 +62,29 @@ function ProfileEditor({ profile }: { profile: Profile }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const data = new FormData(event.currentTarget);
-    const read = (key: string) => String(data.get(key) ?? '').trim();
-    if (!read('name')) { setError('Enter your name or business name.'); return; }
+    const updates = readProfile(event.currentTarget);
+    if (!updates.fullName) { setError('Enter your name or business name.'); return; }
     setBusy(true);
     setError('');
     let uploaded: string | undefined;
+    let savedIdentity = false;
     try {
       if (avatarFile) {
         uploaded = await storeMedia(avatarFile);
       }
       const avatarUrl = uploaded ?? avatar;
-      const result = await updateProfile({
-        fullName: read('name'), username: read('username').toLowerCase(), bio: read('bio'), homeCity: read('city'), avatarUrl,
-        languagesSpoken: [...new Set(read('languages').split(',').map(language => language.trim()).filter(Boolean))],
-        activeRole: (read('account') || profile.activeRole) as AccountType,
-      });
+      const result = await updateProfile({ ...updates, avatarUrl });
       if (result.error) throw result.error;
+      savedIdentity = true;
+      if (uploaded) { setAvatar(uploaded); setAvatarFile(null); setPreviewUrl(''); }
       if (hasServerStorage) {
         try { await write('me', 'profile', 'current', {}); }
-        catch { closeOnboarding(); notify('Profile saved. Published author details will refresh on your next successful update.'); return; }
+        catch { setError('Your account was saved. Try saving again to update your public profile.'); return; }
       }
       closeOnboarding();
       notify('Profile settings saved.');
     } catch (failure) {
-      if (uploaded) await removeMedia(uploaded).catch(() => {});
+      if (uploaded && !savedIdentity) await removeMedia(uploaded).catch(() => {});
       setError(failure instanceof Error ? failure.message : 'Could not save your profile.');
     } finally { setBusy(false); }
   }
@@ -101,8 +116,27 @@ function ProfileEditor({ profile }: { profile: Profile }) {
       <label className="sn-secondary-label">Home city<input className="sn-field" name="city" defaultValue={profile.homeCity} maxLength={80} /></label>
       <label className="sn-secondary-label">Bio<textarea className="sn-field" name="bio" rows={3} defaultValue={profile.bio} maxLength={320} /></label>
       <label className="sn-secondary-label">Languages spoken<input className="sn-field" name="languages" defaultValue={profile.languagesSpoken.join(', ')} placeholder="English, Tamil" maxLength={160} /></label>
+      <details className="sn-secondary-stack">
+        <summary>Public profile</summary>
+        <div className="sn-secondary-stack">
+          {publicFields.map(field => <label key={field.id}><input type="checkbox" name={'public-' + field.id}
+            defaultChecked={profile.publicFields?.includes(field.id)} /> Show {field.label.toLowerCase()}</label>)}
+          <button className="sn-button secondary" type="button" onClick={event => {
+            if (event.currentTarget.form) setVisitor({ ...profile, ...readProfile(event.currentTarget.form), avatarUrl: previewUrl || avatar });
+          }}>View as visitor</button>
+        </div>
+      </details>
+      <AndroidAbout />
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
       <div className="sn-secondary-actions"><button className="sn-button secondary" type="button" disabled={busy} onClick={closeOnboarding}>Cancel</button><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
     </form>
+    {visitor && <Modal title="Public profile preview" onClose={() => setVisitor(undefined)}>
+      <div className="sn-secondary-form sn-secondary-stack">
+        <div className="sn-row-heading sn-mini-profile"><ProfileAvatar profile={visitor} /><span><strong>{visitor.fullName}</strong><small>@{visitor.username}</small></span></div>
+        {visitor.publicFields?.includes('bio') && visitor.bio && <p className="sn-secondary-body">{visitor.bio}</p>}
+        {visitor.publicFields?.includes('homeCity') && visitor.homeCity && <p className="sn-secondary-body">{visitor.homeCity}</p>}
+        {visitor.publicFields?.includes('languagesSpoken') && visitor.languagesSpoken.length > 0 && <p className="sn-secondary-body">{visitor.languagesSpoken.join(', ')}</p>}
+      </div>
+    </Modal>}
   </Modal>;
 }

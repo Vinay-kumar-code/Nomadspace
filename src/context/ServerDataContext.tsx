@@ -1,17 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { hasServerStorage, requestStorage, StorageError } from '../lib/serverStorage';
-import type { DestinationHub, DestinationListing, DestinationReview, DestinationUpdate, Post, Profile, QAThread, Trip } from '../types';
+import type { DestinationHub, DestinationListing, DestinationReview, DestinationUpdate, Post, Profile, QAThread, SavedCollection, Trip } from '../types';
 import type { PassportVisit } from '../lib/passport';
+import type { ActivityItem, ActivityKind, ContentReport, EditorialRequest, ProfileMention } from '../types';
 import { useAuth } from './AuthContext';
 
 export interface TravelComment {
   id: string; postId: string; author: Profile; text: string; createdAt: string;
   replyTo?: string; editedAt?: string; deleted?: boolean; likesCount?: number; isLiked?: boolean;
+  mentions?: ProfileMention[];
 }
 export interface JourneyRecord { trip: Trip; version: number; recordId: string }
 
 interface Snapshot {
   revision: number;
+  catalogueRevision?: number;
+  feedNext?: number | null;
+  feedIds?: string[];
   places: { place: DestinationHub; ownerId?: string }[];
   updates: DestinationUpdate[];
   listings: DestinationListing[];
@@ -20,8 +25,15 @@ interface Snapshot {
   reviews: DestinationReview[];
   comments: TravelComment[];
   profiles?: Profile[];
+  activity?: ActivityItem[];
+  activityPreferences?: ActivityKind[];
+  reports?: ContentReport[];
+  guideApplications?: EditorialRequest[];
+  managerClaims?: EditorialRequest[];
+  blockedAuthors?: { id: string; name: string }[];
   account: {
     passport: PassportVisit[];
+    collections?: SavedCollection[];
     following: string[];
     followedPlaces?: string[];
     savedPlaces: string[];
@@ -29,6 +41,7 @@ interface Snapshot {
     saves: string[];
     hiddenPosts?: string[];
     mutedAuthors?: string[];
+    blockedAuthors?: string[];
     trip: Trip | null;
     tripVersion: number;
     trips?: JourneyRecord[];
@@ -40,6 +53,8 @@ interface ServerData {
   error: string;
   loading: boolean;
   refresh: () => Promise<void>;
+  loadMore: () => Promise<void>;
+  loadingMore: boolean;
   write: (scope: 'public' | 'me', kind: string, id: string, payload?: object) => Promise<Snapshot>;
 }
 const ServerDataContext = createContext<ServerData | null>(null);
@@ -49,13 +64,27 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
   const accountId = user?.id;
   const activeId = useRef(accountId);
   const pendingRefresh = useRef<AbortController | null>(null);
+  const catalogue = useRef<{ revision: number; places: Snapshot['places'] }>(undefined);
+  const lastApplied = useRef<{ id?: string; revision: number }>(undefined);
   const [data, setData] = useState<{ id?: string; snapshot: Snapshot }>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(hasServerStorage);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const addCatalogue = useCallback(async (snapshot: Snapshot, signal?: AbortSignal) => {
+    if (snapshot.places) return snapshot;
+    if (!catalogue.current || catalogue.current.revision !== snapshot.catalogueRevision) {
+      const result = await requestStorage<{ revision: number; places: Snapshot['places'] }>('catalogue', { signal }, false, null);
+      if (!catalogue.current || result.revision >= catalogue.current.revision) catalogue.current = result;
+    }
+    return { ...snapshot, places: catalogue.current.places };
+  }, []);
 
   const apply = useCallback((id: string | undefined, snapshot: Snapshot) => {
     if (id !== activeId.current) return;
-    setData(previous => previous && previous.id === id && previous.snapshot.revision > snapshot.revision ? previous : { id, snapshot });
+    if (lastApplied.current?.id === id && (lastApplied.current?.revision ?? -1) > snapshot.revision) return;
+    lastApplied.current = { id, revision: snapshot.revision };
+    setData(previous => previous && previous.id === id && previous.snapshot.revision >= snapshot.revision ? previous : { id, snapshot });
   }, []);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -76,9 +105,18 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
     }, 12000);
     setLoading(true);
     try {
-      const result = await requestStorage<Snapshot>('bootstrap', { signal: request.signal }, false, accountId ?? null);
+      const known = lastApplied.current?.id === accountId ? lastApplied.current?.revision : undefined;
+      let result: Snapshot | { unchanged: true };
+      try {
+        result = await requestStorage<Snapshot | { unchanged: true }>(`dashboard${known == null ? '' : `?known=${known}`}`,
+          { signal: request.signal }, false, accountId ?? null);
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.status !== 404) throw error;
+        result = await requestStorage<Snapshot>('bootstrap', { signal: request.signal }, false, accountId ?? null);
+      }
+      if (!('unchanged' in result)) result = await addCatalogue(result, request.signal);
       if (request.signal.aborted || !stillCurrent()) return;
-      apply(accountId, result);
+      if (!('unchanged' in result)) apply(accountId, result);
       setError('');
     } catch (failure) {
       if (!stillCurrent() || request.signal.aborted) return;
@@ -88,7 +126,7 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
       signal?.removeEventListener('abort', cancel);
       if (stillCurrent()) { pendingRefresh.current = null; setLoading(false); }
     }
-  }, [accountId, apply]);
+  }, [accountId, addCatalogue, apply]);
 
   useEffect(() => {
     activeId.current = accountId;
@@ -113,19 +151,40 @@ export function ServerDataProvider({ children }: { children: ReactNode }) {
   async function write(scope: 'public' | 'me', kind: string, id: string, payload?: object) {
     try {
       if (!accountId) throw new StorageError('Sign in to continue.', 401);
-      const result = await requestStorage<Snapshot>(`${scope}/${kind}/${encodeURIComponent(id)}`, payload
+      const result = await requestStorage<Snapshot>(`${scope}/${kind}/${encodeURIComponent(id)}?compact=1`, payload
         ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
         : { method: 'DELETE' }, true, accountId);
-      apply(accountId, result);
+      const fullResult = await addCatalogue(result);
+      apply(accountId, fullResult);
       if (accountId === activeId.current) setError('');
-      return result;
+      return fullResult;
     } catch (failure) {
       if (failure instanceof StorageError && failure.status === 409) await refresh();
       throw failure;
     }
   }
 
-  return <ServerDataContext.Provider value={{ snapshot: data?.id === accountId ? data?.snapshot : undefined, error, loading, refresh, write }}>
+  const current = data?.id === accountId ? data?.snapshot : undefined;
+  async function loadMore() {
+    if (!current?.feedNext || loadingMore) return;
+    const cursor = current.feedNext;
+    const revision = current.revision;
+    setLoadingMore(true);
+    try {
+      const page = await requestStorage<{ items: Post[]; next: number | null }>(`feed?before=${cursor}`, {}, false, accountId ?? null);
+      setData(previous => {
+        if (!previous || previous.id !== accountId || previous.snapshot.revision !== revision || previous.snapshot.feedNext !== cursor) return previous;
+        const previousPosts = new Map(previous.snapshot.posts.map(post => [post.id, post]));
+        for (const post of page.items) previousPosts.set(post.id, post);
+        const nextIds = [...new Set([...(previous.snapshot.feedIds ?? []), ...page.items.map(post => post.id)])];
+        return { ...previous, snapshot: { ...previous.snapshot, posts: [...previousPosts.values()],
+          feedNext: page.next, feedIds: nextIds } };
+      });
+    } catch (error) { reportStorageError(error); }
+    finally { setLoadingMore(false); }
+  }
+
+  return <ServerDataContext.Provider value={{ snapshot: current, error, loading, refresh, write, loadMore, loadingMore }}>
     {children}
   </ServerDataContext.Provider>;
 }

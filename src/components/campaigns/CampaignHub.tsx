@@ -1,82 +1,108 @@
 import { useState } from 'react';
-import { Award, Check, Clock, MapPin, Trophy, Users } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import { ArrowUpRight, BookOpen, Check, Compass, MapPin, Stamp } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { DESTINATION_HUBS } from '../../data/destinations';
+import { useAuth } from '../../context/AuthContext';
+import { useCommunity } from '../../context/CommunityContext';
+import { useSocial } from '../../context/SocialContext';
+import type { DestinationHub } from '../../types';
 import { EmptyState, TravelImage } from '../social/Primitives';
+import { VisitEditor } from '../social/VisitEditor';
 
-const campaignCovers: Record<string, string> = {
-  'monsoon-in-meghalaya': 'dest-meghalaya',
-  'hampi-hidden-gems': 'dest-hampi',
-};
+const trails = [
+  {
+    slug: 'agra-heritage',
+    title: 'Agra’s Mughal landmarks',
+    area: 'Uttar Pradesh',
+    description: 'Explore the Taj Mahal and Agra Fort, then take a separate day for Fatehpur Sikri.',
+    stops: [{ id: 'dest-taj-mahal', day: 1 }, { id: 'dest-agra-fort', day: 1 }, { id: 'dest-fatehpur-sikri', day: 2 }],
+  },
+  {
+    slug: 'chalukya-heritage',
+    title: 'Badami, Pattadakal, and Aihole',
+    area: 'Karnataka',
+    description: 'Start with Badami’s rock-cut temples and continue to the stone temple complexes at Pattadakal and Aihole.',
+    stops: [{ id: 'dest-badami-cave-temples', day: 1 }, { id: 'dest-pattadakal', day: 2 }, { id: 'dest-aihole', day: 2 }],
+  },
+  {
+    slug: 'tamil-temple-trail',
+    title: 'Tamil Nadu’s temple trail',
+    area: 'Tamil Nadu',
+    description: 'Start on the coast at Mahabalipuram before heading inland to the Chola temples at Darasuram and Thanjavur.',
+    stops: [{ id: 'dest-mahabalipuram', day: 1 }, { id: 'dest-airavatesvara-temple-darasuram', day: 2 }, { id: 'dest-brihadisvara-temple', day: 3 }],
+  },
+] as const;
 
 export function CampaignHub() {
-  const { campaigns, checkInCampaignCheckpoint, openSpotOnMap } = useApp();
-  const [campaignId, setCampaignId] = useState('');
-  const active = campaigns.find(campaign => campaign.id === campaignId) ?? campaigns[0];
-  const completed = active?.checkpoints.filter(checkpoint => checkpoint.isCompleted).length ?? 0;
-  const cover = active && DESTINATION_HUBS.find(place => place.id === campaignCovers[active.slug])?.coverImage;
-  const status = active?.status === 'active' ? `${Math.max(0, active.daysRemaining)} days left`
-    : active?.status === 'upcoming' ? 'Upcoming' : 'Ended';
+  const { journeys, setActiveDestination, setActiveTab } = useApp();
+  const { profile, openAuthModal } = useAuth();
+  const { destinations } = useCommunity();
+  const { passport, notify } = useSocial();
+  const [slug, setSlug] = useState<string>(trails[0].slug);
+  const [stamping, setStamping] = useState<DestinationHub>();
+  const active = trails.find(trail => trail.slug === slug) ?? trails[0];
+  const catalogue = new Map(destinations.map(place => [place.id, place]));
+  const stops = active.stops.flatMap(({ id, day }) => {
+    const place = catalogue.get(id);
+    return place ? [{ place, day }] : [];
+  });
+  const stamps = new Set(passport.map(visit => visit.destinationId));
+  const visited = stops.filter(({ place }) => stamps.has(place.id)).length;
+  const fullTrail = stops.length === active.stops.length;
+  const traveler = profile?.activeRole === 'traveler';
 
-  function checkIn(checkpointId: string) {
-    if (!active) return;
-    checkInCampaignCheckpoint(active.id, checkpointId);
-    void confetti({ particleCount: 55, spread: 65, colors: ['#ce623a', '#dcab5c', '#607d65'], disableForReducedMotion: true });
+  async function copyTrail() {
+    if (!journeys.requireAccount() || !fullTrail) return;
+    const created = await journeys.createTripFromStops(active.title, stops.map(({ place, day }) => ({
+      day,
+      stop: {
+        destinationId: place.id, spotName: place.name, state: place.state,
+        latitude: place.latitude, longitude: place.longitude, thumbnailUrl: place.coverImage,
+        costInInr: place.estimatedDailyBudgetInr || undefined,
+      },
+    })));
+    if (created) { notify('Trail copied into My journeys.'); setActiveTab('trips'); }
   }
 
-  return <section className="sn-secondary-page" aria-labelledby="campaigns-title">
-    <header className="sn-page-heading"><div><h1 id="campaigns-title">Travel challenges<span>.</span></h1><p>Follow a trail through India, visit checkpoints, and collect badges.</p></div></header>
-    {!active ? <EmptyState title="No challenges available" description="Check back for the next trail." /> : <>
-      {campaigns.length > 1 && <div className="sn-segment sn-campaign-switcher" role="group" aria-label="Choose a challenge">
-        {campaigns.map(campaign => <button key={campaign.id} aria-pressed={active.id === campaign.id} onClick={() => setCampaignId(campaign.id)}>{campaign.title}</button>)}
-      </div>}
-      <div className="sn-secondary-grid">
-        <div className="sn-secondary-stack">
-          <article className="sn-panel sn-campaign-main">
-            <div className="sn-campaign-hero"><TravelImage src={cover || active.bannerImage} alt="" /><div><span>{active.organizerName}</span><h2>{active.title}</h2></div></div>
-            <div className="sn-panel-padding sn-secondary-stack">
-              <div className="sn-secondary-actions"><span className="sn-meta"><Clock size={15} /> {status}</span><span className="sn-meta"><Users size={15} /> {active.participantsCount} joined</span></div>
-              <p className="sn-secondary-body">{active.description}</p>
-              <div className="sn-campaign-progress">
-                <div className="sn-row-heading"><h3>Your progress</h3><span className="sn-meta">{completed} of {active.checkpoints.length} visited</span></div>
-                <progress aria-label="Challenge progress" value={completed} max={active.checkpoints.length || 1} />
-              </div>
-            </div>
-          </article>
-          <section className="sn-secondary-stack" aria-label="Checkpoints">
-            <h2>Checkpoints</h2>
-            <div className="sn-panel">
-              {active.checkpoints.map(point => <article className="sn-list-row sn-checkpoint" key={point.id}>
-                <span className="sn-soft-icon">{point.isCompleted ? <Check size={19} /> : <MapPin size={19} />}</span>
-                <div className="sn-list-text"><h3>{point.name}</h3><p className="sn-meta"><Award size={14} />{point.badgeName}</p></div>
-                <div className="sn-secondary-actions">
-                  <button className="sn-icon" aria-label={`View ${point.name} on map`} onClick={() => openSpotOnMap(point.lat, point.lng, point.name)}><MapPin size={16} /></button>
-                  <button className="sn-button secondary" onClick={() => checkIn(point.id)} disabled={Boolean(point.isCompleted)}>{point.isCompleted ? 'Checked in' : 'Check in'}</button>
-                </div>
-              </article>)}
-              {active.checkpoints.length === 0 && <p className="sn-panel-padding sn-secondary-body">Checkpoints will appear here when the trail is ready.</p>}
-            </div>
-          </section>
+  return <section className="sn-secondary-page" aria-labelledby="trails-title">
+    <header className="sn-page-heading"><div><h1 id="trails-title">Celebrate India<span>.</span></h1><p>Follow a trail at your own pace and keep track in your Passport.</p></div></header>
+    <div className="sn-segment sn-campaign-switcher" role="group" aria-label="Choose a trail">
+      {trails.map(trail => <button key={trail.slug} aria-pressed={slug === trail.slug} onClick={() => setSlug(trail.slug)}>{trail.area}</button>)}
+    </div>
+    <div className="sn-secondary-grid">
+      <section className="sn-panel sn-campaign-main">
+        <div className="sn-campaign-hero">
+          <TravelImage src={stops[0]?.place.coverImage} alt="" />
+          <div><span>{active.area}</span><h2>{active.title}</h2></div>
         </div>
-        <div className="sn-secondary-stack">
-          <section className="sn-panel sn-panel-padding sn-campaign-reward">
-            <span className="sn-soft-icon"><Trophy size={21} /></span><div><h2>Reward</h2><p className="sn-secondary-body">{active.rewardDescription}</p></div>
-          </section>
-          <section className="sn-secondary-stack" aria-label="Leaderboard">
-            <h2>Leaderboard</h2>
-            <div className="sn-panel">
-              {active.leaderboard.map(entry => <article className="sn-list-row sn-rank" key={entry.username}>
-                <span className="sn-meta">#{entry.rank}</span>
-                <TravelImage src={entry.avatarUrl} alt="" className="sn-avatar" />
-                <div className="sn-list-text"><h3>{entry.fullName}</h3><p className="sn-secondary-body">{entry.badgeTier}</p></div>
-                <div><strong>{entry.points} pts</strong><p className="sn-secondary-body">{entry.badgesUnlocked} badges</p></div>
-              </article>)}
-              {active.leaderboard.length === 0 && <p className="sn-panel-padding sn-secondary-body">The leaderboard is empty so far.</p>}
-            </div>
-          </section>
+        <div className="sn-panel-padding sn-secondary-stack">
+          <p className="sn-secondary-body">{active.description}</p>
+          {traveler && <div className="sn-campaign-progress">
+            <div className="sn-row-heading"><strong>Your Passport progress</strong><span className="sn-meta">{visited} of {active.stops.length} visited</span></div>
+            <progress aria-label="Trail progress" value={visited} max={active.stops.length} />
+          </div>}
+          {journeys.error && <p className="sn-form-feedback" role="alert">{journeys.error}</p>}
+          <div className="sn-secondary-actions">
+            <button className="sn-button" disabled={!fullTrail || journeys.saving || journeys.readOnly} onClick={() => void copyTrail()}>
+              <BookOpen size={16} /> Copy to My journeys
+            </button>
+            {!profile && <button className="sn-button secondary" onClick={() => openAuthModal()}><Compass size={15} /> Sign in to track visits</button>}
+          </div>
         </div>
-      </div>
-    </>}
+      </section>
+      <section className="sn-secondary-stack" aria-label="Trail stops">
+        <h2>Suggested stops</h2>
+        {stops.length ? <ol className="sn-panel">{stops.map(({ place, day }) => <li className="sn-list-row sn-checkpoint" key={place.id}>
+          <span className="sn-soft-icon">{stamps.has(place.id) ? <Check size={19} aria-label="Visited" /> : <MapPin size={19} aria-hidden="true" />}</span>
+          <div className="sn-list-text">
+            <button className="sn-stamp-place" onClick={() => setActiveDestination(place)}>{place.name}<ArrowUpRight size={14} /></button>
+            <p className="sn-meta">Day {day}</p>
+          </div>
+          {traveler && !stamps.has(place.id) && <button className="sn-button secondary" onClick={() => setStamping(place)} aria-label={`Mark ${place.name} visited`}>
+            <Stamp size={15} /> Mark visited
+          </button>}
+        </li>)}</ol> : <EmptyState title="Trail stops unavailable" description="Try another trail or check your connection." />}
+      </section>
+    </div>
+    {stamping && <VisitEditor destination={stamping} onClose={() => setStamping(undefined)} />}
   </section>;
 }

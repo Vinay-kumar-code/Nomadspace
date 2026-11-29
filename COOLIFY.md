@@ -36,7 +36,7 @@ Nomadspace runs as one Docker Compose application. The service serves the React 
 
 ## 4. Protect the 60 GB of disk space
 
-The first startup with the expanded catalogue adds the 100 guides to SQLite on the mounted `/app/data` volume. Later restarts keep any edits already saved to those guides. The 25 additional gallery photographs are imported into SQLite and served from the site's own domain. The APK also bundles the photographs for offline viewing.
+The first startup imports the catalogue of 700 destination entries plus the starter guides into SQLite on the mounted `/app/data` volume. The catalogue migration corrects specific prior records when their affected fields still match the shipped values. The 25 additional gallery photographs are served from the site's own domain. Android packages the catalogue media for offline viewing.
 
 - Check the Docker volume is on the filesystem with the reported free space. The default 5 GiB reserve blocks uploads near capacity. Docker images, logs, SQLite files, and backups also consume disk. The reserve is not a storage quota or backup.
 - Uploads support JPG, PNG, WebP, and GIF up to 8 MiB per image, and MP4 or WebM up to 60 MiB per video. Photos and videos are stored in their uploaded form. Media abandoned during a failed publication is cleaned up after its grace period. Only linked media is served.
@@ -44,7 +44,20 @@ The first startup with the expanded catalogue adds the 100 guides to SQLite on t
 
 Previously created browser-only or APK-only data is still in its original app or browser storage. Enabling the server does not import it automatically. Keep local drafts and source media until you have republished anything you want to carry over.
 
-The current feed loads the most recent 500 records per public content type. Add pagination before opening the site to a larger community.
+Current clients page stories and load individual conversations on demand. The original bootstrap response remains available for older APKs.
+
+## Encrypted backups and restore checks
+
+The health endpoint returns HTTP 503 when free storage drops below the upload reserve. Point the host's existing health monitor at that endpoint to receive alerts.
+
+Run the backup tool with Node 24 and a folder on separate storage, ideally off the Ubuntu host. Supply `SAFARNAMA_BACKUP_KEY` as a secret containing 32 random bytes encoded in base64, and keep a separate copy of the key. Mount the backup target into the container or run the script on a host with access to the application data directory.
+
+```sh
+node server/backup.mjs backup /app/data /backups
+node server/backup.mjs restore /backups/<timestamp> /restore/nomadspace-check
+```
+
+The backup takes a SQLite snapshot, encrypts the database and each upload, and records SHA-256 digests. A backup only appears as a completed timestamp after all files are written. If a concurrent cleanup removes an upload during backup, retry the backup. Restore verifies the data and refuses to replace an existing directory. Start a separate Nomadspace instance with that restored directory and spot-check a photo story, a public guide, and a private journey.
 
 ## Local verification
 

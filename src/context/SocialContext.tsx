@@ -4,14 +4,15 @@ import { passportStoragePrefix, readPassport, validateVisitDate, type PassportVi
 import { useApp } from './AppContext';
 import { useAuth } from './AuthContext';
 import type { ContentFormat, DestinationHub, Post, Profile } from '../types';
-import { hasServerStorage } from '../lib/serverStorage';
+import { hasServerStorage, requestStorage } from '../lib/serverStorage';
 import { reportStorageError, useServerData, type TravelComment } from './ServerDataContext';
 
 interface SocialState {
   following: string[]; followedPlaces: string[]; savedPlaces: string[]; comments: TravelComment[];
   hiddenPosts: string[]; mutedAuthors: string[]; commentLikes: string[];
+  blockedAuthors: string[];
 }
-const initial: SocialState = { following: [], followedPlaces: [], savedPlaces: [], comments: [], hiddenPosts: [], mutedAuthors: [], commentLikes: [] };
+const initial: SocialState = { following: [], followedPlaces: [], savedPlaces: [], comments: [], hiddenPosts: [], mutedAuthors: [], commentLikes: [], blockedAuthors: [] };
 const SocialContext = createContext<{
   state: SocialState; toggleFollow: (id: string) => void; togglePlace: (id: string) => void;
   toggleFollowPlace: (id: string) => Promise<void>;
@@ -19,10 +20,12 @@ const SocialContext = createContext<{
   editComment: (comment: TravelComment, text: string) => Promise<void>;
   deleteComment: (comment: TravelComment) => Promise<void>;
   likeComment: (comment: TravelComment) => Promise<void>;
-  setFeedPreference: (kind: 'hiddenPosts' | 'mutedAuthors', id: string, enabled: boolean) => Promise<void>;
+  setFeedPreference: (kind: 'hiddenPosts' | 'mutedAuthors' | 'blockedAuthors', id: string, enabled: boolean) => Promise<void>;
   isVisible: (post: Post) => boolean;
   profiles: Profile[];
   activeProfile?: Profile;
+  profileId?: string;
+  profileLoading: boolean;
   openProfile: (id?: string) => void;
   activeTopic?: string;
   openTopic: (topic?: string) => void;
@@ -32,7 +35,7 @@ const SocialContext = createContext<{
   openComposer: (format: ContentFormat, destinationId?: string) => void;
   setComposerOpen: (open: boolean) => void; notice: string; notify: (message: string) => void;
   passport: PassportVisit[];
-  saveVisit: (destination: Pick<DestinationHub, 'id' | 'name' | 'state'>, visitedOn: string) => Promise<void>;
+  saveVisit: (destination: Pick<DestinationHub, 'id' | 'name' | 'state'>, visitDates: string[]) => Promise<void>;
   removeVisit: (destinationId: string) => Promise<void>;
 } | null>(null);
 
@@ -46,6 +49,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [composerDestinationId, setComposerDestinationId] = useState<string>();
   const [notice, notify] = useState('');
   const [profileId, openProfile] = useState<string>();
+  const [loadedProfile, setLoadedProfile] = useState<Profile>();
+  const [profileLoading, setProfileLoading] = useState(false);
   const [activeTopic, openTopic] = useState<string>();
   const pendingSelections = useRef(new Set<string>());
   const [localPassport, setPassport] = useState(() => hasServerStorage ? [] : readPassport(currentUser.id));
@@ -63,14 +68,17 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', sync);
   }, [accountId]);
 
-  async function saveVisit(destination: Pick<DestinationHub, 'id' | 'name' | 'state'>, visitedOn: string) {
+  async function saveVisit(destination: Pick<DestinationHub, 'id' | 'name' | 'state'>, dates: string[]) {
     if (!canStamp) throw new Error('Passport stamps are available on traveler accounts.');
-    validateVisitDate(visitedOn);
-    if (hasServerStorage) { await write('me', 'passport', destination.id, { visitedOn }); return; }
+    const visitDates = [...new Set(dates.filter(Boolean))].sort().reverse();
+    if (visitDates.length > 50) throw new Error('Record up to 50 visit dates per destination.');
+    visitDates.forEach(validateVisitDate);
+    const visitedOn = visitDates[0] ?? '';
+    if (hasServerStorage) { await write('me', 'passport', destination.id, { visitedOn, visitDates }); return; }
     const saved = readPassport(accountId).find(visit => visit.destinationId === destination.id);
     const visit: PassportVisit = {
       destinationId: destination.id, name: destination.name, state: destination.state,
-      visitedOn, stampedAt: saved?.stampedAt ?? new Date().toISOString(),
+      visitedOn, visitDates, stampedAt: saved?.stampedAt ?? new Date().toISOString(),
     };
     localStorage.setItem(passportStoragePrefix(accountId) + destination.id, JSON.stringify(visit));
     setPassport(readPassport(accountId));
@@ -90,6 +98,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     savedPlaces: hasServerStorage ? snapshot?.account.savedPlaces ?? [] : own.savedPlaces,
     hiddenPosts: hasServerStorage ? snapshot?.account.hiddenPosts ?? [] : own.hiddenPosts ?? [],
     mutedAuthors: hasServerStorage ? snapshot?.account.mutedAuthors ?? [] : own.mutedAuthors ?? [],
+    blockedAuthors: hasServerStorage ? snapshot?.account.blockedAuthors ?? snapshot?.blockedAuthors?.map(person => person.id) ?? [] : own.blockedAuthors ?? [],
     commentLikes: own.commentLikes ?? [],
     comments: (hasServerStorage ? [...comments] : comments.map(comment => ({ ...comment,
       isLiked: own.commentLikes?.includes(comment.id) ?? false,
@@ -100,7 +109,23 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   for (const post of posts) directory.set(post.author.id, post.author);
   for (const comment of comments) if (!comment.deleted) directory.set(comment.author.id, comment.author);
   for (const person of snapshot?.profiles ?? []) directory.set(person.id, person);
-  if (profile) directory.set(profile.id, profile);
+  if (profile && !directory.has(profile.id)) directory.set(profile.id, { ...profile,
+    bio: profile.publicFields?.includes('bio') ? profile.bio : '',
+    homeCity: profile.publicFields?.includes('homeCity') ? profile.homeCity : '',
+    languagesSpoken: profile.publicFields?.includes('languagesSpoken') ? profile.languagesSpoken : [],
+  });
+  const listedProfile = profileId ? directory.get(profileId) : undefined;
+  const profileIsListed = !!listedProfile;
+  useEffect(() => {
+    if (!hasServerStorage || !profileId || profileIsListed) { setProfileLoading(false); return; }
+    const controller = new AbortController();
+    setLoadedProfile(undefined);
+    setProfileLoading(true);
+    void requestStorage<Profile>('profiles/' + encodeURIComponent(profileId), { signal: controller.signal })
+      .then(person => { if (!controller.signal.aborted) setLoadedProfile(person); }, () => {})
+      .finally(() => { if (!controller.signal.aborted) setProfileLoading(false); });
+    return () => controller.abort();
+  }, [profileId, profileIsListed, snapshot?.revision]);
   const update = (change: (previous: SocialState) => SocialState) => {
     if (!profile) { openAuthModal(); return; }
     setAllStates(previous => {
@@ -124,7 +149,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     try { await write('me', kind, id, state[kind].includes(id) ? undefined : {}); }
     finally { pendingSelections.current.delete(key); }
   }
-  async function setSelection(kind: 'commentLikes' | 'hiddenPosts' | 'mutedAuthors', id: string, enabled: boolean) {
+  async function setSelection(kind: 'commentLikes' | 'hiddenPosts' | 'mutedAuthors' | 'blockedAuthors', id: string, enabled: boolean) {
     if (!profile) { openAuthModal(); return; }
     if (hasServerStorage) { await write('me', kind, id, enabled ? {} : undefined); return; }
     update(previous => ({ ...previous, [kind]: enabled
@@ -139,8 +164,10 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   }
 
   return <SocialContext.Provider value={{ state, composerOpen, composerFormat, composerDestinationId, notice, notify, passport: canStamp ? passport : [], saveVisit, removeVisit,
-    profiles: [...directory.values()], activeProfile: profileId ? directory.get(profileId) : undefined, openProfile, activeTopic, openTopic,
-    isVisible: post => !state.hiddenPosts.includes(post.id) && !state.mutedAuthors.includes(post.author.id),
+    profiles: [...directory.values()].filter(person => !state.blockedAuthors.includes(person.id)),
+    activeProfile: profileId && !state.blockedAuthors.includes(profileId) ? listedProfile ?? (loadedProfile?.id === profileId ? loadedProfile : undefined) : undefined,
+    openProfile, profileId, profileLoading, activeTopic, openTopic,
+    isVisible: post => !state.hiddenPosts.includes(post.id) && !state.mutedAuthors.includes(post.author.id) && !state.blockedAuthors.includes(post.author.id),
     setComposerOpen: open => {
       if (open && !profile) { openAuthModal(); return; }
       setComposerFormat(undefined); setComposerDestinationId(undefined); setComposerOpen(open);

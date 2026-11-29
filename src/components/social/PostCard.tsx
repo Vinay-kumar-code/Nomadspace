@@ -11,8 +11,10 @@ import { isNative } from '../../lib/device';
 import { hasServerStorage, serverMediaUrl, storyShareUrl } from '../../lib/serverStorage';
 import { copyLink, shareLink } from '../../lib/share';
 import { AddToJourney } from '../trips/AddToJourney';
+import { DestinationPicker } from '../common/DestinationPicker';
 import { StoryComments } from './StoryComments';
-import { RichText, SocialTextInput, StorySticker } from './SocialText';
+import { RichText, SocialTextInput, StickerPicker, StorySticker } from './SocialText';
+import { ReportContent } from './ReportContent';
 
 export function PostCard({ post, compact = false, onNavigate }: { post: Post; compact?: boolean; onNavigate?: (target: 'map' | 'place') => void }) {
   const { currentUser, toggleLikePost, toggleSavePost, setActiveDestination, openSpotOnMap, journeys, editPost, deletePost } = useApp();
@@ -26,11 +28,17 @@ export function PostCard({ post, compact = false, onNavigate }: { post: Post; co
   const [addingToJourney, setAddingToJourney] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [caption, setCaption] = useState('');
+  const [editDestinationId, setEditDestinationId] = useState('');
+  const [editSpot, setEditSpot] = useState('');
+  const [editSticker, setEditSticker] = useState('');
+  const [editBudget, setEditBudget] = useState('');
+  const [editTip, setEditTip] = useState('');
+  const [editDescriptions, setEditDescriptions] = useState<string[]>([]);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const images = post.carouselImages?.length ? post.carouselImages : post.thumbnailUrl ? [post.thumbnailUrl] : [];
-  const comments = state.comments.filter(comment => comment.postId === post.id && !comment.deleted);
+  const commentCount = hasServerStorage ? post.commentsCount : state.comments.filter(comment => comment.postId === post.id && !comment.deleted).length;
   const destination = destinations.find(place => place.id === post.destinationId);
   const hasCoords = typeof post.latitude === 'number' && Number.isFinite(post.latitude) && typeof post.longitude === 'number' && Number.isFinite(post.longitude);
   function showOnMap() {
@@ -89,16 +97,16 @@ export function PostCard({ post, compact = false, onNavigate }: { post: Post; co
         }
       }}>
       {images.length > 0
-        ? <TravelImage src={images[slide]} alt={`${post.spotName}, photograph ${slide + 1}`} />
+        ? <TravelImage src={images[slide]} alt={post.photoDescriptions?.[slide] || `${post.spotName}, photograph ${slide + 1}`} />
         : <video src={serverMediaUrl(post.videoUrl)} muted playsInline preload="metadata" />}
       {post.state && <span className="sn-media-label"><MapPin size={13} />{post.state}</span>}
       {post.format === 'reel' && <span className="sn-media-type"><Clapperboard size={15} /> Travel film</span>}
       {images.length > 1 && <><span className="sn-slide-count">{slide + 1}/{images.length}</span><button className="sn-slide-prev" disabled={slide === 0} aria-label="Previous photo" onClick={() => setSlide(slide - 1)}><ChevronLeft size={18} /></button><button className="sn-slide-next" disabled={slide === images.length - 1} aria-label="Next photo" onClick={() => setSlide(slide + 1)}><ChevronRight size={18} /></button></>}
     </div>}
-    <div className="sn-post-body">{post.format === 'quick_tip' && <span className="sn-eyebrow">A note from the road</span>}<StorySticker sticker={post.sticker} /><p className={(post.format === 'quick_tip' ? 'sn-note-text' : 'sn-caption') + ' sn-rich-copy'}><RichText text={post.caption} /></p>
+    <div className="sn-post-body">{post.format === 'quick_tip' && <span className="sn-eyebrow">A note from the road</span>}<StorySticker sticker={post.sticker} /><p className={(post.format === 'quick_tip' ? 'sn-note-text' : 'sn-caption') + ' sn-rich-copy'}><RichText text={post.caption} mentions={post.mentions} /></p>
       {<button className="sn-details-toggle" onClick={() => setDetails(!details)} aria-expanded={details}>The details that help you get there <ArrowUpRight size={14} /></button>}
       {details && <div className="sn-travel-details"><div><span>Traveler’s budget</span><strong>{post.costInInr !== undefined ? `${formatINR(post.costInInr)} / day` : 'Not shared'}</strong></div><div><span>When to visit</span><strong>{post.bestTimeToVisit || 'Ask the traveler'}</strong></div>{post.howToReach && <p>{post.howToReach}</p>}{post.safetyTips && <p>{post.safetyTips}</p>}{post.connectivitySignal && <p>Connectivity · {post.connectivitySignal}</p>}{hasCoords && <><button onClick={showOnMap}><MapPin size={15} />View on map</button><button onClick={addToJourney}><Plus size={15} />Add to journey</button></>}</div>}
-      <div className="sn-post-actions"><button className={post.isLiked ? 'liked' : ''} aria-label={post.isLiked ? 'Unlike story' : 'Like story'} aria-pressed={!!post.isLiked} onClick={() => toggleLikePost(post.id)}><Heart size={21} fill={post.isLiked ? 'currentColor' : 'none'} /><span>{post.likesCount.toLocaleString('en-IN')}</span></button><button aria-label="Open comments" onClick={() => setCommentsOpen(true)}><MessageCircle size={21} /><span>{comments.length || 'Comment'}</span></button><button aria-label="Share story" onClick={share}><Send size={20} /></button><button className={`sn-save ${post.isSaved ? 'saved' : ''}`} aria-label={post.isSaved ? 'Unsave story' : 'Save story'} aria-pressed={!!post.isSaved} onClick={() => toggleSavePost(post.id)}><Bookmark size={21} fill={post.isSaved ? 'currentColor' : 'none'} /></button></div>
+      <div className="sn-post-actions"><button className={post.isLiked ? 'liked' : ''} aria-label={post.isLiked ? 'Unlike story' : 'Like story'} aria-pressed={!!post.isLiked} onClick={() => toggleLikePost(post.id)}><Heart size={21} fill={post.isLiked ? 'currentColor' : 'none'} /><span>{post.likesCount.toLocaleString('en-IN')}</span></button><button aria-label="Open comments" onClick={() => setCommentsOpen(true)}><MessageCircle size={21} /><span>{commentCount || 'Comment'}</span></button><button aria-label="Share story" onClick={share}><Send size={20} /></button><button className={`sn-save ${post.isSaved ? 'saved' : ''}`} aria-label={post.isSaved ? 'Unsave story' : 'Save story'} aria-pressed={!!post.isSaved} onClick={() => toggleSavePost(post.id)}><Bookmark size={21} fill={post.isSaved ? 'currentColor' : 'none'} /></button></div>
     </div>
     {commentsOpen && <StoryComments postId={post.id} place={post.spotName} onClose={() => setCommentsOpen(false)} />}
     {options && <Modal title="Story options" onClose={() => setOptions(false)}>
@@ -114,14 +122,17 @@ export function PostCard({ post, compact = false, onNavigate }: { post: Post; co
         }}>Copy story link</button>
         {currentUser.id === post.author.id && <button type="button" className="sn-button secondary" onClick={() => {
           setOptions(false); setCaption(post.caption); setEditError(''); setConfirmDelete(false); setEditing(true);
+          setEditDestinationId(post.destinationId ?? ''); setEditSpot(post.spotName); setEditSticker(post.sticker ?? '');
+          setEditBudget(post.costInInr?.toString() ?? ''); setEditTip(post.howToReach ?? ''); setEditDescriptions(post.photoDescriptions ?? []);
         }}>Edit your story</button>}
         {!state.hiddenPosts.includes(post.id) && <button type="button" className="sn-button secondary" onClick={() => void setPreference('hiddenPosts', post.id)}>Hide this story</button>}
         {currentUser.id !== post.author.id && !state.mutedAuthors.includes(post.author.id) && <button type="button" className="sn-button secondary"
           onClick={() => void setPreference('mutedAuthors', post.author.id)}>Mute this author</button>}
+        {currentUser.id !== post.author.id && <ReportContent kind="posts" id={post.id} buttonClass="sn-button secondary" />}
         {optionError && <p className="sn-form-feedback" role="alert">{optionError}</p>}
       </div>
     </Modal>}
-    {addingToJourney && hasCoords && <AddToJourney stop={{ postId: post.id, spotName: post.spotName, state: post.state, latitude: post.latitude!,
+    {addingToJourney && hasCoords && <AddToJourney stop={{ postId: post.id, destinationId: post.destinationId, spotName: post.spotName, state: post.state, latitude: post.latitude!,
       longitude: post.longitude!, costInInr: post.costInInr, thumbnailUrl: post.thumbnailUrl, notes: post.safetyTips }} onClose={() => setAddingToJourney(false)} />}
     {editing && <Modal title={confirmDelete ? 'Delete this story?' : 'Edit story'} onClose={() => { if (!saving) setEditing(false); }}>
       <form className="sn-secondary-form" onSubmit={async event => {
@@ -131,7 +142,10 @@ export function PostCard({ post, compact = false, onNavigate }: { post: Post; co
         setEditError('');
         try {
           if (confirmDelete) await deletePost(post.id);
-          else await editPost(post.id, caption);
+          else await editPost(post.id, { caption, sticker: editSticker, spotName: editSpot,
+            destinationId: editDestinationId === (post.destinationId ?? '') ? undefined : editDestinationId,
+            costInInr: editBudget ? Number(editBudget) : null, howToReach: editTip, photoDescriptions: editDescriptions,
+          }, destinations.find(place => place.id === editDestinationId));
           setEditing(false);
           notify(confirmDelete ? 'Story deleted.' : 'Story updated.');
         } catch (failure) { setEditError(failure instanceof Error ? failure.message : 'Could not save your change.'); }
@@ -139,6 +153,19 @@ export function PostCard({ post, compact = false, onNavigate }: { post: Post; co
       }}>
         {confirmDelete ? <p>The story will be removed from your journal and feed.</p> : <>
           <SocialTextInput label="Your story" value={caption} change={setCaption} rows={5} limit={post.format === 'quick_tip' ? 500 : 2200} disabled={saving} />
+          <details className="sn-secondary-stack"><summary>Travel details</summary>
+            <div className="sn-secondary-stack">
+              <DestinationPicker destinations={destinations} value={editDestinationId} onChange={setEditDestinationId} optional disabled={saving} />
+              <label className="sn-secondary-label">Place name<input className="sn-field" value={editSpot} maxLength={100} disabled={saving} onChange={event => setEditSpot(event.target.value)} /></label>
+              <StickerPicker value={editSticker} change={setEditSticker} disabled={saving} />
+              <label className="sn-secondary-label">Daily budget in ₹<input className="sn-field" type="number" min={0} max={1000000} step="0.01" value={editBudget} disabled={saving} onChange={event => setEditBudget(event.target.value)} /></label>
+              <label className="sn-secondary-label">Getting there / your tip<textarea className="sn-field" rows={2} maxLength={500} value={editTip} disabled={saving} onChange={event => setEditTip(event.target.value)} /></label>
+              {post.carouselImages?.map((photo, index) => <label className="sn-secondary-label" key={photo}>Description for photo {index + 1}
+                <input className="sn-field" maxLength={160} value={editDescriptions[index] ?? ''} disabled={saving}
+                  onChange={event => setEditDescriptions(post.carouselImages!.map((_, item) => item === index ? event.target.value : editDescriptions[item] ?? ''))} />
+              </label>)}
+            </div>
+          </details>
         </>}
         {editError && <p className="sn-form-feedback" role="alert">{editError}</p>}
         <div className="sn-secondary-actions">

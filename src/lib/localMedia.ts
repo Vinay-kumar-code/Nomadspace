@@ -4,11 +4,41 @@ import { normalizeMediaFile } from './storyDrafts';
 // Local previews keep binary uploads in IndexedDB.
 function openMediaDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('safarnama-media', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('files');
+    const request = indexedDB.open('safarnama-media', 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('files')) request.result.createObjectStore('files');
+      if (!request.result.objectStoreNames.contains('drafts')) request.result.createObjectStore('drafts');
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+export type DraftAttachments = { files: File[]; uploaded: { url: string; savedAt: number }[] };
+
+export async function readDraftAttachments(account: string, format: string): Promise<DraftAttachments | undefined> {
+  const db = await openMediaDB();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction('drafts').objectStore('drafts').get(account + ':' + format);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+
+export async function writeDraftAttachments(account: string, format: string, draft?: DraftAttachments) {
+  const db = await openMediaDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('drafts', 'readwrite');
+      const key = account + ':' + format;
+      if (draft?.files.length) transaction.objectStore('drafts').put(draft, key);
+      else transaction.objectStore('drafts').delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally { db.close(); }
 }
 export async function storeMedia(file: File): Promise<string> {
   const prepared = normalizeMediaFile(file, true);

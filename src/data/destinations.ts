@@ -20,6 +20,12 @@ const SEED_DESTINATIONS: DestinationHub[] = [
     longitude: 78.071,
     overview: 'Spiti Valley is a cold desert mountain valley located high in the Himalayas. Rugged lunar terrains, ancient 1000-year-old Buddhist monasteries like Key and Tabo, and high-altitude hamlets like Kibber and Langza offer unmatched stargazing and authentic Himachali warmth.',
     bestTimeToVisit: 'Mid-May to October (roads open); Jan-Feb for Snow Leopard & frozen waterfalls',
+    category: 'Mountains',
+    bestMonths: [4, 5, 6, 7, 8, 9, 10],
+    facts: {
+      arrival: 'Check road conditions before leaving for Spiti. Himachal Tourism recommends a sturdy vehicle for routes from Manali or Shimla.',
+      sourceUrl: 'https://himachaltourism.gov.in/destination/spiti-valley/', checkedOn: '2026-11-28',
+    },
     seasonalWeather: {
       summer: '12°C to 20°C (Sunny days, crisp nights)',
       winter: '-25°C to -10°C (Sub-zero freeze, heavy snow)',
@@ -213,6 +219,7 @@ export const INDIA_DESTINATIONS: DestinationHub[] = indiaDestinations.map(place 
   const galleryPhotos = destinationGallery.filter(photo => photo.destinationId === place.id);
   return {
     ...place, region: place.state, galleryImages: galleryPhotos.map(photo => photo.src), galleryPhotos,
+    category: place.category as DestinationHub['category'],
     bestTimeToVisit: '', estimatedDailyBudgetInr: 0,
     seasonalWeather: { summer: '', winter: '' }, emergencyContacts: { police: '', medical: '' },
     connectivityInfo: { jio: '', airtel: '', bsnl: '' }, topSpotsCount: 0, guideCount: 0,

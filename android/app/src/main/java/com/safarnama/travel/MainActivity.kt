@@ -4,10 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -18,6 +20,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -39,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingCameraFile: File? = null
     private var pendingExport: ExportRequest? = null
     private var pendingAuth: JSONObject? = null
+    private var pendingLink: Uri? = null
+    private var pendingLocation: Pair<String, GeolocationPermissions.Callback>? = null
     private var webReady = false
     private var backPending = false
     private val authOrigin by lazy {
@@ -50,6 +55,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private data class ExportRequest(val json: String, val id: String, val reply: JavaScriptReplyProxy)
+
+    private val locationPermissions = arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION)
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        pendingLocation?.let { (origin, callback) -> callback.invoke(origin, grants.values.any { it }, false) }
+        pendingLocation = null
+    }
 
     private val chooseFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val parsed = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
@@ -122,6 +133,8 @@ class MainActivity : AppCompatActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         acceptAuthCallback(intent)
+        acceptSharedLink(intent)
+        File(cacheDir, "camera").listFiles()?.filter { it.isFile && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
@@ -139,6 +152,19 @@ class MainActivity : AppCompatActivity() {
             settings.displayZoomControls = false
             webViewClient = BundledWebClient(applicationContext, ::openExternal)
             webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                    if (!isAppOrigin(Uri.parse(origin)) || !isAppOrigin(Uri.parse(webView.url.orEmpty())) || pendingLocation != null) {
+                        callback.invoke(origin, false, false)
+                        return
+                    }
+                    if (locationPermissions.any { ContextCompat.checkSelfPermission(this@MainActivity, it) == PackageManager.PERMISSION_GRANTED }) {
+                        callback.invoke(origin, true, false)
+                        return
+                    }
+                    pendingLocation = origin to callback
+                    askLocation.launch(locationPermissions)
+                }
+
                 override fun onShowFileChooser(
                     view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
                 ): Boolean {
@@ -232,7 +258,8 @@ class MainActivity : AppCompatActivity() {
                     "ready" -> {
                         webReady = true
                         deliverAuthCallback()
-                        reply(proxy, id, true, authRedirect = "${BuildConfig.AUTH_CALLBACK_SCHEME}://auth-callback")
+                        deliverSharedLink()
+                        reply(proxy, id, true, authRedirect = "${BuildConfig.AUTH_CALLBACK_SCHEME}://auth-callback", includeVersion = true)
                     }
                     "share" -> {
                         val text = request.optString("text").take(40_000)
@@ -281,10 +308,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun reply(proxy: JavaScriptReplyProxy, id: String, ok: Boolean, error: String? = null, authRedirect: String? = null) {
+    private fun reply(proxy: JavaScriptReplyProxy, id: String, ok: Boolean, error: String? = null, authRedirect: String? = null, includeVersion: Boolean = false) {
         val message = JSONObject().put("id", id).put("ok", ok)
         if (error != null) message.put("error", error)
         if (authRedirect != null) message.put("authRedirect", authRedirect)
+        if (includeVersion) message.put("versionName", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
         runCatching { proxy.postMessage(message.toString()) }
     }
 
@@ -300,7 +328,11 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         acceptAuthCallback(intent)
-        if (webReady) deliverAuthCallback()
+        acceptSharedLink(intent)
+        if (webReady) {
+            deliverAuthCallback()
+            deliverSharedLink()
+        }
     }
 
     private fun acceptAuthCallback(intent: Intent) {
@@ -309,7 +341,23 @@ class MainActivity : AppCompatActivity() {
         val code = uri.getQueryParameter("code")?.takeIf { it.length in 1..8192 }
         val error = uri.getQueryParameter("error_description")?.take(240)
             ?: uri.getQueryParameter("error")?.take(240)
-        if (code != null || error != null) pendingAuth = JSONObject().put("code", code).put("error", error)
+        val flow = uri.getQueryParameter("flow")?.takeIf { it in setOf("recovery", "signup") }
+        val flowId = uri.getQueryParameter("flow_id")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
+        if (code != null || error != null) pendingAuth = JSONObject().put("code", code).put("error", error).put("flow", flow).put("flowId", flowId)
+    }
+
+    private fun acceptSharedLink(intent: Intent) {
+        val uri = intent.data ?: return
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" || uri.host != "travel.kairova.tech" ||
+            uri.userInfo != null || uri.port != -1 && uri.port != 443) return
+        if (uri.path?.matches(Regex("/(place|story|people)/[A-Za-z0-9_-]{1,80}/?")) == true) pendingLink = uri
+    }
+
+    private fun deliverSharedLink() {
+        val uri = pendingLink ?: return
+        if (!isAppOrigin(Uri.parse(webView.url.orEmpty()))) return
+        pendingLink = null
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nomadspace:link', {detail: ${JSONObject.quote(uri.path)}}))", null)
     }
 
     private fun deliverAuthCallback() {
@@ -339,6 +387,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingLocation?.let { (origin, callback) -> callback.invoke(origin, false, false) }
+        pendingLocation = null
         filesCallback?.onReceiveValue(null)
         filesCallback = null
         webView.stopLoading()

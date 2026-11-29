@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.safarnama.travel",
+      "sha256_cert_fingerprints": [
+        "01:0F:BA:F9:46:1B:42:98:0B:45:2C:3D:55:C7:24:CA:06:A7:82:10:0F:B5:E2:40:60:28:5C:10:9B:C4:01:A1"
+      ]
+    }
+  }
+]

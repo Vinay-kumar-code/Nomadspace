@@ -3,14 +3,14 @@ import { ImagePlus, PenLine, Clapperboard, Check, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useSocial } from '../../context/SocialContext';
 import { useCommunity } from '../../context/CommunityContext';
-import { storeMedia, removeMedia } from '../../lib/localMedia';
-import { hasServerStorage, StorageError } from '../../lib/serverStorage';
-import { blankStory, prepareStoryMedia, readStoryDrafts, storyMediaRules, writeStoryDrafts, type StoryDraft } from '../../lib/storyDrafts';
+import { storeMedia, removeMedia, readDraftAttachments, writeDraftAttachments, type DraftAttachments } from '../../lib/localMedia';
+import { hasServerStorage } from '../../lib/serverStorage';
+import { blankStory, prepareStoryMedia, readStoryDrafts, storyFormats, storyMediaRules, writeStoryDrafts, type StoryDraft } from '../../lib/storyDrafts';
 import { DestinationPicker } from '../common/DestinationPicker';
 import { MediaPicker } from '../common/MediaPicker';
 import { Modal } from './Primitives';
 import type { ContentFormat, Post } from '../../types';
-import { SocialTextInput } from './SocialText';
+import { SocialTextInput, StickerPicker } from './SocialText';
 
 const formats = [
   { id: 'carousel_note', name: 'Photo story', Icon: ImagePlus },
@@ -23,7 +23,6 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
   const { currentUser, createPost, setActiveTab } = useApp();
   const { setComposerOpen, composerFormat, composerDestinationId, notify } = useSocial();
   const { destinations } = useCommunity();
-  const storyIds = useRef<Partial<Record<ContentFormat, string>>>({});
   const account = currentUser.id;
   const [drafts, setDrafts] = useState(() => {
     const saved = readStoryDrafts(account);
@@ -36,19 +35,32 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
   });
   const { active: format } = drafts;
   const draft = drafts.entries[format] ?? blankStory;
-  const [attachments, setAttachments] = useState<Partial<Record<ContentFormat, File[]>>>({});
-  const files = attachments[format] ?? noFiles;
+  const [attachments, setAttachments] = useState<Partial<Record<ContentFormat, DraftAttachments>>>({});
+  const [filesReady, setFilesReady] = useState(false);
+  const [filesSaved, setFilesSaved] = useState(true);
+  const [progress, setProgress] = useState('');
+  const files = attachments[format]?.files ?? noFiles;
   const [previews, setPreviews] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(true);
   const [busy, setBusy] = useState(false);
+  const publishing = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const isReel = format === 'reel';
   const isNote = format === 'quick_tip';
   const rules = storyMediaRules(format);
   const captionLimit = isNote ? 500 : 2200;
   const contextPlace = destinations.find(place => place.id === composerDestinationId);
-  const hasDraft = Object.values(draft).some(Boolean);
+  const hasDraft = !!(draft.caption || draft.destinationId || draft.spot || draft.budget || draft.tip || draft.sticker);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all(storyFormats.map(async id => [id, await readDraftAttachments(account, id)] as const))
+      .then(items => { if (active) setAttachments(Object.fromEntries(items)); })
+      .catch(() => { if (active) setFilesSaved(false); })
+      .finally(() => { if (active) setFilesReady(true); });
+    return () => { active = false; };
+  }, [account]);
 
   useEffect(() => {
     try { writeStoryDrafts(account, drafts); setSaved(true); }
@@ -61,37 +73,52 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
     return () => urls.forEach(url => URL.revokeObjectURL(url));
   }, [files]);
 
-  function update(key: keyof StoryDraft, value: string) {
+  function update<K extends keyof StoryDraft>(key: K, value: StoryDraft[K]) {
     setDrafts(previous => ({ ...previous, entries: { ...previous.entries,
       [format]: { ...(previous.entries[format] ?? blankStory), [key]: value },
     } }));
     setError('');
   }
 
+  async function saveAttachments(next?: DraftAttachments) {
+    setAttachments(previous => ({ ...previous, [format]: next }));
+    try { await writeDraftAttachments(account, format, next); setFilesSaved(true); }
+    catch { setFilesSaved(false); }
+  }
+
   function selectFiles(selected: FileList | null) {
     if (!selected?.length) return;
     try {
       const prepared = prepareStoryMedia(selected, rules);
-      setAttachments(previous => ({ ...previous, [format]: prepared }));
+      const orphaned = attachments[format]?.uploaded ?? [];
+      void saveAttachments({ files: prepared, uploaded: [] });
+      void Promise.allSettled(orphaned.map(item => removeMedia(item.url)));
+      update('photoDescriptions', []);
       setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not open the selected media.'); }
   }
 
+  function discardFiles() {
+    const orphaned = attachments[format]?.uploaded ?? [];
+    void saveAttachments();
+    void Promise.allSettled(orphaned.map(item => removeMedia(item.url)));
+    update('photoDescriptions', []);
+  }
+
   function discardDraft() {
+    discardFiles();
     setDrafts(previous => {
       const entries = { ...previous.entries };
       delete entries[format];
       return { ...previous, entries };
     });
-    setAttachments(previous => ({ ...previous, [format]: noFiles }));
-    delete storyIds.current[format];
     setConfirmDiscard(false);
     setError('');
   }
 
   async function publish(event: FormEvent) {
     event.preventDefault();
-    if (busy || confirmDiscard) return;
+    if (publishing.current || busy || confirmDiscard || !filesReady) return;
     const destination = draft.destinationId ? destinations.find(place => place.id === draft.destinationId) : undefined;
     if (!draft.caption.trim()) { setError('Write a few words about your journey.'); return; }
     if (draft.caption.length > captionLimit) { setError('This story type allows up to ' + captionLimit + ' characters.'); return; }
@@ -100,19 +127,37 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0 || budget > 1_000_000)) {
       setError('Enter a daily budget from ₹0 to ₹10,00,000.'); return;
     }
+    publishing.current = true;
     setBusy(true);
     setError('');
-    const media: string[] = [];
+    const publishingId = draft.publishingId ?? crypto.randomUUID();
+    const pendingDrafts = { ...drafts, entries: { ...drafts.entries, [format]: { ...draft, publishingId } } };
+    setDrafts(pendingDrafts);
     try {
-      for (const file of files) media.push(await storeMedia(file));
+      try { writeStoryDrafts(account, pendingDrafts); } catch { setSaved(false); }
+      const uploaded = [...(attachments[format]?.uploaded ?? [])];
+      const media: string[] = [];
+      for (const [index, file] of files.entries()) {
+        let item = uploaded[index];
+        if (!item || (hasServerStorage && Date.now() - item.savedAt >= 60 * 60_000)) {
+          setProgress(`Uploading ${index + 1} of ${files.length}`);
+          item = { url: await storeMedia(file), savedAt: Date.now() };
+          uploaded[index] = item;
+          await saveAttachments({ files, uploaded: [...uploaded] });
+        }
+        media.push(item.url);
+      }
+      setProgress('Publishing your story…');
       const post: Post = {
-        id: storyIds.current[format] ??= crypto.randomUUID(),
+        id: publishingId,
         author: currentUser,
         destinationId: destination?.id,
         spotName: draft.spot.trim() || destination?.name || 'Across India',
         state: destination?.state ?? '',
         region: destination?.region ?? '',
         caption: draft.caption.trim(),
+        sticker: draft.sticker || undefined,
+        photoDescriptions: format === 'carousel_note' ? (draft.photoDescriptions ?? []).slice(0, media.length) : undefined,
         format,
         ...(isReel ? { videoUrl: media[0], thumbnailUrl: destination?.coverImage ?? '' } : { thumbnailUrl: media[0], carouselImages: media }),
         costInInr: budget,
@@ -123,20 +168,20 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
       };
       await createPost(post);
     } catch (failure) {
-      await Promise.allSettled(media.map(removeMedia));
-      const msg = failure instanceof StorageError && !destination && failure.status === 400
-        ? 'The live server needs to be updated before publishing without a destination. Please choose a destination or redeploy the server.'
-        : failure instanceof Error && hasServerStorage ? failure.message : 'Could not save your story. You can retry.';
-      setError(msg);
+      setError(failure instanceof Error ? `${failure.message} Your draft is ready to retry.` : 'Could not publish your story. You can retry.');
+      publishing.current = false;
       setBusy(false);
+      setProgress('');
       return;
     }
 
     const entries = { ...drafts.entries };
     delete entries[format];
     let message = hasServerStorage ? 'Story published.' : 'Story saved on this device.';
-    try { writeStoryDrafts(account, { ...drafts, entries }); }
-    catch { message += ' The text draft could not be cleared.'; }
+    try {
+      writeStoryDrafts(account, { ...drafts, entries });
+      await writeDraftAttachments(account, format);
+    } catch { message += ' Draft storage could not be cleared.'; }
     setActiveTab('feed');
     onPublished();
     setComposerOpen(false);
@@ -158,7 +203,7 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
           accept={rules.accept}
           captureKind={isReel ? 'video' : 'image'}
           multiple={!isReel}
-          disabled={busy}
+          disabled={busy || !filesReady}
           fileLabel={files.length ? `${files.length} ${isReel ? 'video' : 'photo(s)'} selected · change` : isReel ? 'Choose video from gallery / files' : 'Choose photos from gallery / files'}
           cameraLabel={isReel ? 'Record video' : 'Take photo'}
           hint={rules.hint}
@@ -166,10 +211,7 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
         />
         {previews.length > 0 && <div className="sn-upload-previews">
           {previews.map((url, index) => isReel ? <video src={url} controls key={url} /> : <img src={url} key={url} alt={'Selected photograph ' + (index + 1)} />)}
-          <button type="button" aria-label="Remove selected media" disabled={busy} onClick={() => {
-            setAttachments(previous => ({ ...previous, [format]: noFiles }));
-            setError('');
-          }}><X size={16} /></button>
+          <button type="button" aria-label="Remove selected media" disabled={busy} onClick={discardFiles}><X size={16} /></button>
         </div>}
       </div>}
       <SocialTextInput label="Your story" value={draft.caption} limit={captionLimit} rows={4} autoFocus
@@ -189,14 +231,20 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
       </div>
       {contextPlace && draft.destinationId !== contextPlace.id && <button type="button" className="sn-button secondary" disabled={busy}
         onClick={() => update('destinationId', contextPlace.id)}>Use {contextPlace.name} as the destination</button>}
-      {!isNote && <details className="sn-optional"><summary>Add helpful travel details <span>optional</span></summary>
+      <details className="sn-optional"><summary>Add helpful travel details <span>optional</span></summary>
+        <StickerPicker value={draft.sticker} change={value => update('sticker', value)} disabled={busy} />
         <label>Daily budget in ₹<input type="number" min="0" max="1000000" step="0.01" disabled={busy}
           value={draft.budget} onChange={event => update('budget', event.target.value)} /></label>
         <label>Getting there / your tip<textarea rows={2} maxLength={500} value={draft.tip} disabled={busy}
           onChange={event => update('tip', event.target.value)} /></label>
-      </details>}
+        {format === 'carousel_note' && files.map((file, index) => <label key={index}>Description for photo {index + 1}
+          <input value={draft.photoDescriptions?.[index] ?? ''} maxLength={160} disabled={busy} placeholder={file.name}
+            onChange={event => update('photoDescriptions', Array.from({ length: files.length }, (_, item) => item === index ? event.target.value : draft.photoDescriptions?.[item] ?? ''))} />
+        </label>)}
+      </details>
       {error && <p role="alert" className="sn-error">{error}</p>}
-      {!saved && <p role="alert" className="sn-error">Draft storage is unavailable. Keep this editor open to keep your changes.</p>}
+      {(!saved || !filesSaved) && <p role="alert" className="sn-error">Draft storage is unavailable. Keep this editor open to keep your changes.</p>}
+      {progress && <p role="status" className="sn-secondary-body">{progress}</p>}
       {confirmDiscard && <div className="sn-panel sn-panel-padding sn-secondary-stack" role="group" aria-label="Discard this draft?">
         <p>Discard the text and selected files for this story type?</p>
         <div className="sn-secondary-actions">
@@ -206,12 +254,11 @@ export function CreateStory({ onPublished }: { onPublished: () => void }) {
       </div>}
       <div className="sn-publish-footer">
         <div className="sn-secondary-stack">
-          {saved && hasDraft && <p><Check size={14} /> Text draft saved on this device.</p>}
-          {files.length > 0 && <p>Selected files stay in this editor until you close it.</p>}
+          {saved && filesSaved && (hasDraft || files.length > 0) && <p><Check size={14} /> Draft saved on this device.</p>}
           {!confirmDiscard && (hasDraft || files.length > 0) && <button type="button" className="sn-community-link" disabled={busy}
             onClick={() => setConfirmDiscard(true)}>Discard draft</button>}
         </div>
-        <button type="submit" className="sn-button" disabled={busy || confirmDiscard}>{busy ? 'Saving your story…' : 'Share story'}</button>
+        <button type="submit" className="sn-button" disabled={!filesReady || busy || confirmDiscard}>{busy ? 'Saving your story…' : 'Share story'}</button>
       </div>
     </form>
   </Modal>;

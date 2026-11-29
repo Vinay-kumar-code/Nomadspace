@@ -1,6 +1,6 @@
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
 import type { DestinationHub } from '../../types';
-import { normalizeSearch } from '../../lib/utils';
+import { placeKeyword, rankDestinations } from '../../lib/destinationDiscovery';
 
 export interface SearchLocation {
   name: string;
@@ -8,6 +8,7 @@ export interface SearchLocation {
   latitude: number;
   longitude: number;
   fromGoogle?: boolean;
+  id?: string;
 }
 
 export const mapApiKey = (import.meta.env.MODE === 'android'
@@ -38,24 +39,28 @@ const regions: SearchLocation[] = [
   { name: 'Shillong', state: 'Meghalaya', latitude: 25.5788, longitude: 91.8933 },
 ];
 
-export function localLocation(query: string, places: DestinationHub[]): SearchLocation | undefined {
+export function localLocations(query: string, places: DestinationHub[]): SearchLocation[] {
   const coordinate = query.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   if (coordinate) {
     const [, lat, lng] = coordinate;
     if (Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180) {
-      return { name: `${lat}, ${lng}`, state: '', latitude: Number(lat), longitude: Number(lng) };
+      return [{ name: `${lat}, ${lng}`, state: '', latitude: Number(lat), longitude: Number(lng) }];
     }
   }
-  const keyword = normalizeSearch(query);
-  if (!keyword) return;
-  const searchable = [...places, ...regions];
-  return searchable.find(place => normalizeSearch(place.name) === keyword || normalizeSearch(`${place.name}, ${place.state}`) === keyword)
-    ?? searchable.find(place => normalizeSearch(place.state) === keyword || keyword === 'bangalore' && place.name === 'Bengaluru');
+  const keyword = placeKeyword(query);
+  if (!keyword) return [];
+  const exact = places.filter(place => placeKeyword(place.name) === keyword || placeKeyword(`${place.name}, ${place.state}`) === keyword);
+  if (exact.length) return exact;
+  const known = regions.find(place => placeKeyword(place.name) === keyword || placeKeyword(`${place.name}, ${place.state}`) === keyword);
+  if (known) return [known];
+  if (keyword.length < 3 || places.some(place => placeKeyword(place.state) === keyword)) return [];
+  return rankDestinations(places, keyword, false).filter(place => placeKeyword(place.name).includes(keyword)).slice(0, 8);
 }
 
 export async function searchLocation(query: string, places: DestinationHub[]): Promise<SearchLocation | undefined> {
-  const local = localLocation(query, places);
+  const local = localLocations(query, places)[0];
   if (local || !mapApiKey || !navigator.onLine) return local;
+  if (places.some(place => placeKeyword(place.state) === placeKeyword(query))) return undefined;
   prepareMaps();
   const { Geocoder } = await importLibrary('geocoding');
   const { results } = await new Geocoder().geocode({ address: query, componentRestrictions: { country: 'IN' }, region: 'IN', fulfillOnZeroResults: true });

@@ -19,7 +19,7 @@ export const guestProfile: Profile = {
   passportStampsCount: 0, languagesSpoken: [], visitedStates: [], stats: emptyStats,
 };
 
-type ProfileDetails = Pick<Profile, 'username' | 'fullName' | 'avatarUrl' | 'bio' | 'homeCity' | 'languagesSpoken' | 'guideCircuits'>;
+type ProfileDetails = Pick<Profile, 'username' | 'fullName' | 'avatarUrl' | 'bio' | 'homeCity' | 'languagesSpoken' | 'guideCircuits' | 'publicFields'>;
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -42,6 +42,7 @@ export function profileFromUser(user: User, row?: Record<string, unknown> | null
     bio: text(saved.bio ?? row?.bio ?? meta.bio),
     homeCity: text(saved.homeCity ?? row?.home_city ?? meta.home_city),
     languagesSpoken: list(saved.languagesSpoken ?? row?.languages_spoken),
+    publicFields: list(saved.publicFields).filter((field): field is NonNullable<Profile['publicFields']>[number] => field === 'homeCity' || field === 'bio' || field === 'languagesSpoken'),
     guideCircuits: list(saved.guideCircuits ?? row?.guide_circuits),
     activeRole: user.app_metadata.role === 'admin' ? 'admin' : isAccountType(account) ? account : 'traveler',
     isVerifiedGuide: user.app_metadata.verified_guide === true,
@@ -49,6 +50,6 @@ export function profileFromUser(user: User, row?: Record<string, unknown> | null
 }
 
 export function profileDetails(profile: Profile): ProfileDetails {
-  const { username, fullName, avatarUrl, bio, homeCity, languagesSpoken, guideCircuits } = profile;
-  return { username, fullName, avatarUrl, bio, homeCity, languagesSpoken, guideCircuits };
+  const { username, fullName, avatarUrl, bio, homeCity, languagesSpoken, guideCircuits, publicFields } = profile;
+  return { username, fullName, avatarUrl, bio, homeCity, languagesSpoken, guideCircuits, publicFields };
 }

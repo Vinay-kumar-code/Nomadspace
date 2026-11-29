@@ -1,24 +1,35 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { hasServerStorage } from '../lib/serverStorage';
 import { getStoredData, setStoredData } from '../lib/utils';
-import type { Trip, TripStop } from '../types';
+import { deleteOfflineJourney, readOfflineJourneys, saveOfflineJourney, type OfflineJourney } from '../lib/offlineJourneys';
+import { expenseCategories, type DestinationHub, type Trip, type TripExpense, type TripStop } from '../types';
 import { useAuth } from './AuthContext';
 import { useServerData, type JourneyRecord } from './ServerDataContext';
 
-export type JourneyStopInput = Pick<TripStop, 'postId' | 'spotName' | 'state' | 'latitude' | 'longitude' | 'costInInr' | 'thumbnailUrl' | 'notes'>;
+export type JourneyStopInput = Pick<TripStop, 'postId' | 'destinationId' | 'custom' | 'spotName' | 'state' | 'latitude' | 'longitude' | 'costInInr' | 'thumbnailUrl' | 'notes'>;
 
 export function samePlace(a: JourneyStopInput, b: JourneyStopInput) {
-  return a.spotName === b.spotName && a.state === b.state;
+  if (a.destinationId && b.destinationId) return a.destinationId === b.destinationId;
+  const normalize = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalize(a.spotName) !== normalize(b.spotName) || normalize(a.state) !== normalize(b.state)) return false;
+  if (!hasStopPin(a) || !hasStopPin(b)) return !hasStopPin(a) && !hasStopPin(b);
+  return Math.abs(a.latitude - b.latitude) < 0.002 && Math.abs(a.longitude - b.longitude) < 0.002;
+}
+
+export function hasStopPin(stop: Pick<TripStop, 'latitude' | 'longitude'>): stop is { latitude: number; longitude: number } {
+  return typeof stop.latitude === 'number' && Number.isFinite(stop.latitude) &&
+    typeof stop.longitude === 'number' && Number.isFinite(stop.longitude);
 }
 
 function appendStop(trip: Trip, stop: JourneyStopInput, dayNumber: number): Trip {
-  if (trip.stops.some(existing => samePlace(existing, stop))) throw new Error('This place is already in this journey.');
+  if (!stop.spotName.trim() || (!stop.custom && !hasStopPin(stop))) throw new Error('Enter a valid stop name and location.');
+  if (trip.stops.some(existing => existing.dayNumber === dayNumber && samePlace(existing, stop))) throw new Error('This place is already planned for that day.');
   if (trip.stops.length >= 250) throw new Error('A journey can contain up to 250 stops.');
   const orderInDay = nextOrder(trip, dayNumber);
   return { ...trip, stops: [...trip.stops, { ...stop, id: crypto.randomUUID(), tripId: trip.id, dayNumber, orderInDay, stayMinutes: 90 }] };
 }
 
-export function useJourneys() {
+export function useJourneys(isOffline = false) {
   const { profile, openAuthModal } = useAuth();
   const { snapshot, write } = useServerData();
   const owner = profile?.id || 'guest';
@@ -34,12 +45,61 @@ export function useJourneys() {
   const [selectedId, setSelectedId] = useState(() => getStoredData(selectionKey, ''));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [offlinePacks, setOfflinePacks] = useState<OfflineJourney[]>([]);
+  const [offlineLoading, setOfflineLoading] = useState(Boolean(profile));
+  const [offlineSaving, setOfflineSaving] = useState(false);
   const pending = useRef(false);
   const account = snapshot?.account;
   const records: JourneyRecord[] = account?.trips ?? (account?.trip ? [{ recordId: 'current', version: account.tripVersion, trip: account.trip }] : []);
-  const trips = hasServerStorage ? records.map(record => record.trip) : localTrips;
+  const localCopiesOnly = hasServerStorage && Boolean(profile) && (isOffline || !snapshot);
+  const serverTrips = records.map(record => record.trip);
+  const trips = hasServerStorage && localCopiesOnly ? offlinePacks.map(pack => pack.trip)
+    : hasServerStorage ? serverTrips : localTrips;
   const current = trips.find(trip => trip.id === selectedId) ?? trips[0];
-  const ready = !hasServerStorage || !profile || Boolean(snapshot);
+  const ready = !hasServerStorage || !profile || Boolean(snapshot) || (isOffline && !offlineLoading);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    readOfflineJourneys(profile.id).then(packs => {
+      if (active) setOfflinePacks(packs);
+    }).catch(() => {}).finally(() => {
+      if (active) setOfflineLoading(false);
+    });
+    return () => { active = false; };
+  }, [profile?.id]);
+
+  async function cacheTrip(id: string, catalogue: DestinationHub[]) {
+    const trip = (hasServerStorage ? serverTrips : localTrips).find(candidate => candidate.id === id);
+    if (!profile || !trip || isOffline || offlineSaving) return false;
+    setOfflineSaving(true);
+    setError('');
+    try {
+      const pack = await saveOfflineJourney(profile.id, trip, catalogue);
+      setOfflinePacks(previous => [...previous.filter(value => value.trip.id !== id), pack]);
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save an offline copy on this device.');
+      return false;
+    } finally {
+      setOfflineSaving(false);
+    }
+  }
+
+  async function clearPack(id: string) {
+    if (!profile || offlineSaving) return false;
+    setOfflineSaving(true);
+    try {
+      await deleteOfflineJourney(profile.id, id);
+      setOfflinePacks(previous => previous.filter(pack => pack.trip.id !== id));
+      return true;
+    } catch {
+      setError('Could not remove the offline copy.');
+      return false;
+    } finally {
+      setOfflineSaving(false);
+    }
+  }
 
   function selectTrip(id: string) {
     setError('');
@@ -55,6 +115,10 @@ export function useJourneys() {
 
   async function mutate(id: string, update: (trip: Trip | undefined) => Trip | undefined) {
     if (!requireAccount() || pending.current) return false;
+    if (localCopiesOnly) {
+      setError('Connect to the internet to edit your journeys.');
+      return false;
+    }
     if (!ready) {
       setError('Your journeys are still loading. Try again.');
       return false;
@@ -87,6 +151,7 @@ export function useJourneys() {
         localStorage.setItem(`safarnama_${key}`, JSON.stringify(updated));
         setLocalTrips(updated);
       }
+      if (!next && profile && offlinePacks.some(pack => pack.trip.id === id)) await clearPack(id);
       return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the journey. Try again.');
@@ -104,31 +169,45 @@ export function useJourneys() {
     });
   }
 
-  async function createTrip(title: string, stop?: JourneyStopInput, day = 1) {
-    if (!title.trim() || !validDay(day)) return false;
+  async function createTripFromStops(title: string, stops: { stop: JourneyStopInput; day: number }[] = [], startDate?: string) {
+    if (!title.trim() || !stops.every(item => validDay(item.day))) return false;
     const id = crypto.randomUUID();
     const created = await mutate(id, () => {
       if (trips.length >= 20) throw new Error('You can keep up to 20 journeys.');
-      const trip: Trip = { id, title: title.trim().slice(0, 100), description: '', totalBudgetInr: 0,
+      const trip: Trip = { id, title: title.trim().slice(0, 100), description: '', totalBudgetInr: 0, startDate,
         isPublic: false, shareSlug: crypto.randomUUID(), stops: [], createdAt: new Date().toISOString() };
-      return stop ? appendStop(trip, stop, day) : trip;
+      return stops.reduce((result, item) => appendStop(result, item.stop, item.day), trip);
     });
     if (created) selectTrip(id);
     return created;
+  }
+
+  function createTrip(title: string, stop?: JourneyStopInput, day = 1, startDate?: string) {
+    return createTripFromStops(title, stop ? [{ stop, day }] : [], startDate);
   }
 
   function addStop(id: string, stop: JourneyStopInput, day: number) {
     return validDay(day) ? changeTrip(id, trip => appendStop(trip, stop, day)) : Promise.resolve(false);
   }
 
-  function editStop(id: string, stopId: string, details: Pick<TripStop, 'dayNumber' | 'notes' | 'stayMinutes' | 'costInInr'>) {
+  function editStop(id: string, stopId: string, details: Pick<TripStop, 'dayNumber' | 'notes' | 'stayMinutes' | 'costInInr'>,
+    customDetails?: Pick<TripStop, 'spotName' | 'state' | 'latitude' | 'longitude'>) {
     const { dayNumber, notes, stayMinutes, costInInr = 0 } = details;
     if (!validDay(dayNumber) || !Number.isInteger(stayMinutes) || stayMinutes < 0 || stayMinutes > 1440 ||
       !Number.isFinite(costInInr) || costInInr < 0 || costInInr > 1_000_000) return Promise.resolve(false);
-    return changeTrip(id, trip => ({ ...trip, stops: trip.stops.map(stop => stop.id !== stopId ? stop : {
-      ...stop, dayNumber, stayMinutes, costInInr, notes: notes?.trim().slice(0, 1000),
-      orderInDay: stop.dayNumber === dayNumber ? stop.orderInDay : nextOrder(trip, dayNumber),
-    }) }));
+    return changeTrip(id, trip => {
+      const edited = trip.stops.find(stop => stop.id === stopId);
+      if (!edited) throw new Error('This stop is no longer available.');
+      if (customDetails && (!edited.custom || !customDetails.spotName.trim())) throw new Error('Enter a name for this custom stop.');
+      const replacement = customDetails ? { ...edited, ...customDetails } : edited;
+      if ((customDetails || edited.dayNumber !== dayNumber) && trip.stops.some(stop => stop.id !== stopId && stop.dayNumber === dayNumber && samePlace(replacement, stop))) {
+        throw new Error('This place is already planned for that day.');
+      }
+      return { ...trip, stops: trip.stops.map(stop => stop.id !== stopId ? stop : {
+        ...replacement, dayNumber, stayMinutes, costInInr, notes: notes?.trim().slice(0, 1000),
+        orderInDay: stop.dayNumber === dayNumber ? stop.orderInDay : nextOrder(trip, dayNumber),
+      }) };
+    });
   }
 
   function moveStop(id: string, stopId: string, day: number, offset: -1 | 1) {
@@ -145,9 +224,33 @@ export function useJourneys() {
     });
   }
 
-  return { trips, current, ready, saving, error, clearError: () => setError(''), selectTrip, requireAccount, createTrip, addStop, editStop, moveStop,
-    renameTrip: (id: string, title: string) => title.trim()
-      ? changeTrip(id, trip => ({ ...trip, title: title.trim().slice(0, 100) })) : Promise.resolve(false),
+  function changeExpense(id: string, entry: Omit<TripExpense, 'id'> & { id?: string }) {
+    return changeTrip(id, trip => {
+      if (!entry.label.trim() || !expenseCategories.includes(entry.category) || !Number.isFinite(entry.amountInr) || entry.amountInr < 0.01 || entry.amountInr > 1_000_000) {
+        throw new Error('Enter an expense name, category and valid amount.');
+      }
+      const expenses = trip.expenses ?? [];
+      const next = { ...entry, id: entry.id ?? crypto.randomUUID(), label: entry.label.trim().slice(0, 100), amountInr: Math.round(entry.amountInr * 100) / 100 };
+      if (entry.id && !expenses.some(expense => expense.id === entry.id)) throw new Error('This expense is no longer available.');
+      if (!entry.id && expenses.length >= 250) throw new Error('A journey can contain up to 250 expenses.');
+      return { ...trip, expenses: entry.id ? expenses.map(expense => expense.id === entry.id ? next : expense) : [...expenses, next] };
+    });
+  }
+
+  return { trips, current, ready, saving, error, offlineSaving, readOnly: localCopiesOnly, offlinePacks, cacheTrip, clearPack,
+    clearError: () => setError(''), selectTrip, requireAccount, createTrip, createTripFromStops, addStop, editStop, moveStop,
+    changeExpense, removeExpense: (id: string, entry: string) => changeTrip(id, trip => ({ ...trip, expenses: trip.expenses?.filter(item => item.id !== entry) })),
+    editTripDetails: (id: string, title: string, startDate: string) => changeTrip(id, trip => {
+      if (!title.trim()) throw new Error('Enter a journey name.');
+      return { ...trip, title: title.trim().slice(0, 100), startDate };
+    }),
+    setDayTitle: (id: string, day: number, title: string) => changeTrip(id, trip => {
+      if (!validDay(day)) throw new Error('Choose a day between 1 and 99.');
+      const dayTitles = { ...trip.dayTitles };
+      if (title.trim()) dayTitles[day] = title.trim().slice(0, 80);
+      else delete dayTitles[day];
+      return { ...trip, dayTitles };
+    }),
     deleteTrip: (id: string) => changeTrip(id, () => undefined),
     removeStop: (id: string, stopId: string) => changeTrip(id, trip => ({ ...trip, stops: trip.stops.filter(stop => stop.id !== stopId) })),
   };

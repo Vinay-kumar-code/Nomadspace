@@ -9,7 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "start": "node --env-file-if-exists=.env server/index.mjs",
-    "test:server": "node --test server/server.test.mjs",
+    "test:server": "node --test server/*.test.mjs",
     "ota:bundle": "npm run build && node scripts/bundle-ota.js"
   },
   "dependencies": {
@@ -17,6 +17,7 @@
     "@supabase/supabase-js": "^2.119.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query": "^5.107.1",
+    "busboy": "^1.6.0",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
     "framer-motion": "^14.14.0",

@@ -5,6 +5,9 @@ export const hasServerStorage = Boolean(configuredUrl || (import.meta.env.MODE !
 
 export function serverMediaUrl(source?: string) {
   if (!source) return source;
+  // The Android WebView can open its bundled catalogue files without a connection.
+  if (import.meta.env.MODE === 'android' && window.location.hostname === 'appassets.androidplatform.net' &&
+      source.startsWith('/media/') && !source.startsWith('/media/uploads/')) return source;
   if (configuredUrl && (source.startsWith('/media/') || source.startsWith('/api/'))) {
     return configuredUrl + source;
   }
@@ -12,16 +15,18 @@ export function serverMediaUrl(source?: string) {
 }
 
 export function storyShareUrl(id: string) {
-  return shareUrl('post', id);
+  return shareUrl('story', id);
 }
 
 export function placeShareUrl(id: string) {
   return shareUrl('place', id);
 }
 
-function shareUrl(kind: 'post' | 'place', id: string) {
+export function profileShareUrl(id: string) { return shareUrl('people', id); }
+
+function shareUrl(kind: 'story' | 'place' | 'people', id: string) {
   const url = new URL(configuredUrl || window.location.origin);
-  url.hash = `${kind}=${encodeURIComponent(id)}`;
+  url.pathname = `/${kind}/${encodeURIComponent(id)}`;
   return url.href;
 }
 

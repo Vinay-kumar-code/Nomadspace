@@ -32,6 +32,31 @@ export interface FlaggedContentItem {
 }
 
 export type ContentFormat = 'reel' | 'carousel_note' | 'quick_tip';
+export type PublicProfileField = 'homeCity' | 'bio' | 'languagesSpoken';
+export type ProfileMention = { id: string; handle: string };
+export type ListingStatus = 'draft' | 'published' | 'paused';
+export type TourDetails = {
+  departureDate?: string;
+  meetingPoint?: string;
+  priceBasis?: 'Per person' | 'Per group' | 'Per night';
+  included?: string;
+  accessibility?: string;
+};
+export type ActivityKind = 'replies' | 'mentions' | 'updates';
+export type ActivityItem = {
+  id: string; kind: ActivityKind; authorName: string; title: string; createdAt: string;
+  read: boolean; postId?: string; destinationId?: string;
+};
+export type ContentReportKind = 'posts' | 'comments' | 'listings' | 'reviews' | 'questions' | 'updates';
+export type ContentReport = {
+  kind: ContentReportKind; target: string; title: string; reason: string; detail: string;
+  createdAt: string; reporter: string; reviewed: boolean; hidden: boolean;
+};
+export type EditorialRequest = {
+  accountId: string; accountName: string; target: string; kind: 'guide' | 'claim' | 'transfer';
+  status: 'pending' | 'approved' | 'rejected' | 'revoked'; updatedAt: string;
+  evidence?: string; placeName?: string; expiresAt?: string; from?: string;
+};
 
 export interface GearTag {
   id: string;
@@ -56,6 +81,7 @@ export interface Profile {
   credibilityScore: number; // upvotes & helpfulness
   passportStampsCount: number;
   languagesSpoken: string[];
+  publicFields?: PublicProfileField[];
   contactPhone?: string;
   visitedStates: string[];
   stats: {
@@ -75,10 +101,12 @@ export interface Post {
   region: string;
   caption: string;
   sticker?: string;
+  mentions?: ProfileMention[];
   format: ContentFormat;
   videoUrl?: string; // Cloudflare Stream adaptive HLS or fallback MP4
   thumbnailUrl?: string;
   carouselImages?: string[];
+  photoDescriptions?: string[];
   costInInr?: number;
   bestTimeToVisit?: string;
   safetyTips?: string;
@@ -98,6 +126,16 @@ export interface Post {
   createdAt: string;
 }
 
+export type StoryEdit = {
+  caption: string;
+  sticker?: string;
+  destinationId?: string;
+  spotName?: string;
+  costInInr?: number | null;
+  howToReach?: string;
+  photoDescriptions?: string[];
+};
+
 export interface PhotoCredit { author: string; source: string; license: string; licenseUrl: string }
 
 export interface DestinationGalleryPhoto {
@@ -105,6 +143,18 @@ export interface DestinationGalleryPhoto {
   src: string;
   alt: string;
   credit: PhotoCredit;
+}
+
+export type DestinationCategory = 'Heritage' | 'Nature' | 'Wildlife' | 'Beach' | 'Mountains' | 'Culture' | 'City';
+
+export interface DestinationFacts {
+  hours?: string;
+  fees?: string;
+  permits?: string;
+  accessibility?: string;
+  arrival?: string;
+  sourceUrl: string;
+  checkedOn: string;
 }
 
 export interface DestinationHub {
@@ -149,6 +199,9 @@ export interface DestinationHub {
   openingHours?: string;
   sourceUrl?: string;
   photoCredit?: PhotoCredit;
+  category?: DestinationCategory;
+  bestMonths?: number[];
+  facts?: DestinationFacts;
 }
 
 export interface DestinationUpdate {
@@ -159,6 +212,10 @@ export interface DestinationUpdate {
   title: string;
   detail: string;
   createdAt: string;
+  sourceUrl?: string;
+  startsOn?: string;
+  endsOn?: string;
+  editedAt?: string;
 }
 
 export interface DestinationListing {
@@ -171,6 +228,8 @@ export interface DestinationListing {
   duration?: string;
   priceInr?: number;
   contactUrl?: string;
+  status?: ListingStatus;
+  tourDetails?: TourDetails;
   createdAt: string;
 }
 
@@ -215,6 +274,7 @@ export interface QAThread {
   repliesCount: number;
   isUpvoted?: boolean;
   replies: QAReply[];
+  acceptedReplyId?: string;
   createdAt: string;
 }
 
@@ -222,16 +282,27 @@ export interface TripStop {
   id: string;
   tripId: string;
   postId?: string;
+  destinationId?: string;
+  custom?: boolean;
   spotName: string;
   state: string;
   dayNumber: number;
   orderInDay: number;
   notes?: string;
   stayMinutes: number;
-  latitude: number;
-  longitude: number;
+  latitude?: number;
+  longitude?: number;
   costInInr?: number;
   thumbnailUrl?: string;
+}
+
+export const expenseCategories = ['Transport', 'Stay', 'Food', 'Activities', 'Other'] as const;
+
+export interface TripExpense {
+  id: string;
+  label: string;
+  category: typeof expenseCategories[number];
+  amountInr: number;
 }
 
 export interface Trip {
@@ -240,11 +311,34 @@ export interface Trip {
   description: string;
   startDate?: string;
   endDate?: string;
+  dayTitles?: Record<number, string>;
+  expenses?: TripExpense[];
   totalBudgetInr: number;
   isPublic: boolean;
   shareSlug: string;
   stops: TripStop[];
   createdAt: string;
+}
+
+export interface SavedCollection {
+  id: string;
+  name: string;
+  places: string[];
+  stories: string[];
+}
+
+export interface SharedJourney {
+  title: string;
+  startDate?: string;
+  dayTitles?: Record<number, string>;
+  stops: Pick<TripStop, 'id' | 'spotName' | 'state' | 'dayNumber' | 'stayMinutes' | 'latitude' | 'longitude' | 'notes'>[];
+  totalBudgetInr?: number;
+  expiresAt: string;
+}
+
+export interface JourneyShareStatus {
+  token?: string;
+  expiresAt?: string;
 }
 
 export interface CampaignCheckpoint {

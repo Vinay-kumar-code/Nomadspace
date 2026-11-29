@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -149,6 +149,14 @@ test('server protects ownership and persists publishing, files, and private acco
     assert.equal((await upload('traveler', Buffer.alloc(32), 'image/png')).status, 415);
     assert.equal((await multipartUpload(null)).status, 401);
     assert.equal((await multipartUpload('traveler', Buffer.alloc(32), 'bad.png', 'image/png')).status, 415);
+    const mixed = new FormData();
+    mixed.append('file', new Blob([png], { type: 'image/png' }), 'valid.png');
+    mixed.append('file', new Blob([Buffer.alloc(32)], { type: 'image/png' }), 'invalid.png');
+    assert.equal((await get('/api/upload', 'traveler', { method: 'POST', body: mixed })).status, 415);
+    assert.deepEqual(await readdir(join(dataDir, 'uploads')), []);
+    const uploadCheck = new DatabaseSync(join(dataDir, 'safarnama.sqlite'), { readOnly: true });
+    try { assert.equal(uploadCheck.prepare('SELECT count(*) AS count FROM media').get().count, 0); }
+    finally { uploadCheck.close(); }
     const uploaded = await multipartUpload('traveler');
     assert.equal(uploaded.status, 201, await uploaded.clone().text());
     const { url: media, urls } = await uploaded.json();
@@ -288,6 +296,38 @@ test('server protects ownership and persists publishing, files, and private acco
     assert.equal(persisted.updates.length, 1);
     assert.equal(persisted.listings.length, 1);
     assert.equal((await get(media)).status, 200);
+    assert.equal((await get('/api/catalogue').then(response => response.json())).places.length, DESTINATION_HUBS.length + 1);
+    const dashboard = await get('/api/dashboard', 'traveler').then(response => response.json());
+    assert.equal(dashboard.places, undefined);
+    assert.deepEqual(dashboard.comments, []);
+    assert.equal(dashboard.account.trip.id, trip.id);
+    assert.equal((await get('/api/dashboard?known=' + dashboard.revision, 'traveler').then(response => response.json())).unchanged, true);
+    const thread = await get('/api/stories/' + postId + '/comments').then(response => response.json());
+    assert.deepEqual(thread.items.map(comment => comment.id), [childId, commentId]);
+    assert.equal((await put('/api/public/acceptedAnswers/' + questionId, { replyId }, 'business')).status, 403);
+    assert.equal((await put('/api/public/acceptedAnswers/' + questionId, { replyId })).status, 200);
+    assert.equal((await bootstrap()).questions[0].acceptedReplyId, replyId);
+    assert.equal((await put('/api/public/reports/' + postId, { kind: 'posts', reason: 'Spam', detail: '' }, 'business')).status, 200);
+    assert.equal((await put('/api/public/moderation/' + postId, { kind: 'posts', action: 'hide' }, 'business')).status, 403);
+    assert.equal((await put('/api/public/moderation/' + postId, { kind: 'posts', action: 'hide' }, 'admin')).status, 200);
+    assert.equal((await get('/api/stories/' + postId)).status, 404);
+    assert.equal((await put('/api/public/moderation/' + postId, { kind: 'posts', action: 'restore' }, 'admin')).status, 200);
+    assert.equal((await get('/api/stories/' + postId)).status, 200);
+    assert.equal((await put('/api/me/blockedAuthors/' + traveler, {}, 'business')).status, 200);
+    assert.equal((await get('/api/stories/' + postId, 'business')).status, 404);
+    assert.equal((await get('/api/stories/' + postId)).status, 200);
+    assert.equal((await get('/api/me/blockedAuthors/' + traveler, 'business', { method: 'DELETE' })).status, 200);
+    assert.equal((await put('/api/me/saves/' + postId, {}, 'traveler')).status, 200);
+    for (let i = 0; i < 30; i++) {
+      assert.equal((await put('/api/public/posts/' + randomUUID() + '?compact=1', { format: 'quick_tip', caption: 'New story ' + i }, 'business')).status, 200);
+    }
+    const newer = await get('/api/feed').then(response => response.json());
+    assert.equal(newer.items.length, 30);
+    assert(!newer.items.some(item => item.id === postId));
+    const older = await get('/api/feed?before=' + newer.next).then(response => response.json());
+    assert.deepEqual(older.items.map(item => item.id), [postId]);
+    const saved = await get('/api/dashboard', 'traveler').then(response => response.json());
+    assert(saved.posts.some(item => item.id === postId) && !saved.feedIds.includes(postId));
     assert.equal((await get('/api/public/posts/' + postId, 'traveler', { method: 'DELETE' })).status, 200);
     assert.equal((await get(media)).status, 404);
     assert.deepEqual((await bootstrap()).comments, []);

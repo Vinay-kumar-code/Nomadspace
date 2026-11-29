@@ -40,13 +40,15 @@ export function useMediaSource(source?: string) {
 }
 export function TravelImage({ src, alt, className = '' }: { src?: string; alt: string; className?: string }) {
   const url = useMediaSource(src);
-  const [fallbackLevel, setFallbackLevel] = useState<0 | 1 | 2>(0);
-  useEffect(() => setFallbackLevel(0), [src, url]);
-  const activeUrl = fallbackLevel === 0 ? url : fallbackLevel === 1 && src?.startsWith('/media/') && url !== src ? src : undefined;
-  return activeUrl ? <img className={className} src={activeUrl} alt={alt} loading="lazy" onError={() => {
-    if (fallbackLevel === 0 && src?.startsWith('/media/') && url !== src) setFallbackLevel(1);
-    else setFallbackLevel(2);
-  }} /> : <div role="img" aria-label={alt} className={`sn-image-fallback ${className}`}><ImageOff size={24} /><span>{alt}</span></div>;
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    const retry = () => setFailed(undefined);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, []);
+  const activeUrl = failed === url ? undefined : url;
+  return activeUrl ? <img className={className} src={activeUrl} alt={alt} loading="lazy" onError={() => setFailed(activeUrl)} />
+    : <div role="img" aria-label={alt} className={`sn-image-fallback ${className}`}><ImageOff size={24} /><span>{alt}</span></div>;
 }
 export function ProfileAvatar({ profile, className = '' }: { profile: Profile; className?: string }) {
   const url = useMediaSource(profile.avatarUrl);

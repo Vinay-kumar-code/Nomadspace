@@ -3,6 +3,7 @@ export interface PassportVisit {
   name: string;
   state: string;
   visitedOn: string;
+  visitDates?: string[];
   stampedAt: string;
 }
 
@@ -32,9 +33,12 @@ export function readPassport(accountId: string): PassportVisit[] {
   }
 }
 
-export function todayLocal() {
-  const now = new Date();
-  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+export function todayInIndia() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+export function datesForStamp(stamp?: PassportVisit) {
+  return stamp?.visitDates ?? (stamp?.visitedOn ? [stamp.visitedOn] : []);
 }
 
 export function validateVisitDate(visitedOn: string) {
@@ -43,8 +47,8 @@ export function validateVisitDate(visitedOn: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(visitedOn) ||
       !Number.isFinite(date.getTime()) ||
       date.toISOString().slice(0, 10) !== visitedOn ||
-      visitedOn > todayLocal()) {
-    throw new Error('Choose a valid visit date up to today.');
+      visitedOn > todayInIndia()) {
+    throw new Error('Choose a valid visit date up to today in India.');
   }
 }
 

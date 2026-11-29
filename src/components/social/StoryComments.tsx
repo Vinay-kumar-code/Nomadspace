@@ -6,6 +6,8 @@ import type { TravelComment } from '../../context/ServerDataContext';
 import { timeAgo } from '../../lib/utils';
 import { EmptyState, Modal, ProfileAvatar } from './Primitives';
 import { RichText, SocialTextInput } from './SocialText';
+import { ReportContent } from './ReportContent';
+import { usePagedComments } from './usePagedComments';
 
 export function StoryComments({ postId, place, onClose }: { postId: string; place: string; onClose: () => void }) {
   const { profile, openAuthModal } = useAuth();
@@ -15,7 +17,8 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
   const [target, setTarget] = useState<{ action: 'reply' | 'edit' | 'delete'; comment: TravelComment }>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const comments = state.comments.filter(comment => comment.postId === postId);
+  const paged = usePagedComments(postId, state.comments.filter(comment => comment.postId === postId));
+  const comments = paged.comments;
   const ids = new Set(comments.map(comment => comment.id));
   const replies = new Map<string, TravelComment[]>();
   for (const comment of comments) {
@@ -53,7 +56,7 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
       <div className="sn-list-text">
         <button type="button" className="sn-social-token" onClick={() => openProfile(comment.author.id)}>{comment.author.fullName}</button>
         <small>{timeAgo(comment.createdAt)}{comment.editedAt ? ' · Edited' : ''}</small>
-        <p className="sn-rich-copy"><RichText text={comment.text} /></p>
+        <p className="sn-rich-copy"><RichText text={comment.text} mentions={comment.mentions} /></p>
         <div className="sn-comment-actions">
           <button type="button" aria-label="Like comment" aria-pressed={!!comment.isLiked} disabled={working} onClick={() => {
             if (!profile) openAuthModal(); else void run(() => likeComment(comment));
@@ -61,6 +64,7 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
           {!comment.replyTo && <button type="button" disabled={working} onClick={() => choose('reply', comment)}>Reply</button>}
           {own && <><button type="button" disabled={working} onClick={() => choose('edit', comment)}>Edit</button>
             <button type="button" disabled={working} onClick={() => choose('delete', comment)}>Delete</button></>}
+          {!own && <ReportContent kind="comments" id={comment.id} />}
         </div>
       </div>
     </article>;
@@ -76,7 +80,10 @@ export function StoryComments({ postId, place, onClose }: { postId: string; plac
       {roots.length ? <ul className="sn-comment-threads">{roots.map(root => <li key={root.id}>
         {renderComment(root)}
         {replies.has(root.id) && <ul className="sn-comment-replies">{replies.get(root.id)?.map(reply => <li key={reply.id}>{renderComment(reply)}</li>)}</ul>}
-      </li>)}</ul> : <EmptyState title="Start a conversation" description="Ask about the journey or share a tip." />}
+      </li>)}</ul> : !paged.loading && !paged.error && <EmptyState title="Start a conversation" description="Ask about the journey or share a tip." />}
+      {paged.loading && <p role="status">Loading comments…</p>}
+      {paged.error && <p role="alert">{paged.error} <button type="button" className="sn-community-link" onClick={paged.retry}>Retry</button></p>}
+      {paged.hasMore && <button type="button" className="sn-button secondary" disabled={paged.loadingMore} onClick={() => void paged.more()}>Show older comments</button>}
     </div>
     <div className="sn-secondary-form sn-comment-editor">
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
