@@ -55,7 +55,8 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' "$image"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n nomadspace-ci -k "$image" -p "$ANDROID_AVD_HOME/nomadspace-ci.avd" --force
           test -f "$ANDROID_AVD_HOME/nomadspace-ci.ini"
           adb start-server
