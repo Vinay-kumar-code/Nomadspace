@@ -22,11 +22,14 @@ export function OnboardingModal() {
 }
 
 function ProfileEditor({ profile }: { profile: Profile }) {
-  const { closeOnboarding, updateProfile } = useAuth();
+  const { closeOnboarding, updateProfile, changePassword } = useAuth();
   const { notify } = useSocial();
   const { write } = useServerData();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const [avatar, setAvatar] = useState(profile.avatarUrl);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -130,7 +133,42 @@ function ProfileEditor({ profile }: { profile: Profile }) {
       {error && <p className="sn-form-feedback" role="alert">{error}</p>}
       <div className="sn-secondary-actions"><button className="sn-button secondary" type="button" disabled={busy} onClick={closeOnboarding}>Cancel</button><button className="sn-button" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
     </form>
-    <div className="sn-secondary-form sn-secondary-stack"><AndroidAbout /><AccountTools /></div>
+    <div className="sn-secondary-form sn-secondary-stack">
+      <details className="sn-secondary-stack">
+        <summary>Change password</summary>
+        <form className="sn-secondary-stack" onSubmit={async event => {
+          event.preventDefault();
+          if (passwordBusy) return;
+          const form = event.currentTarget;
+          const fields = new FormData(form);
+          const currentPassword = String(fields.get('currentPassword') ?? '');
+          const nextPassword = String(fields.get('newPassword') ?? '');
+          const confirmPassword = String(fields.get('confirmPassword') ?? '');
+          if (nextPassword !== confirmPassword) { setPasswordError('The new passwords do not match.'); return; }
+          setPasswordBusy(true);
+          setPasswordError('');
+          setPasswordSaved(false);
+          try {
+            const result = await changePassword(currentPassword, nextPassword);
+            if (result.error) throw result.error;
+            form.reset();
+            setPasswordSaved(true);
+            notify('Password updated.');
+          } catch (failure) {
+            setPasswordError(failure instanceof Error ? failure.message : 'Could not update password.');
+          } finally { setPasswordBusy(false); }
+        }}>
+          <label className="sn-secondary-label">Current password<input className="sn-field" type="password" name="currentPassword" autoComplete="current-password" required /></label>
+          <label className="sn-secondary-label">New password<input className="sn-field" type="password" name="newPassword" autoComplete="new-password" minLength={6} required /></label>
+          <label className="sn-secondary-label">Confirm new password<input className="sn-field" type="password" name="confirmPassword" autoComplete="new-password" minLength={6} required /></label>
+          {passwordError && <p className="sn-form-feedback" role="alert">{passwordError}</p>}
+          {passwordSaved && <p className="sn-form-feedback success" role="status">Password updated.</p>}
+          <button className="sn-button secondary" disabled={passwordBusy}>{passwordBusy ? 'Updating…' : 'Update password'}</button>
+        </form>
+      </details>
+      <AndroidAbout />
+      <AccountTools />
+    </div>
     {visitor && <Modal title="Public profile preview" onClose={() => setVisitor(undefined)}>
       <div className="sn-secondary-form sn-secondary-stack">
         <div className="sn-row-heading sn-mini-profile"><ProfileAvatar profile={visitor} /><span><strong>{visitor.fullName}</strong><small>@{visitor.username}</small></span></div>

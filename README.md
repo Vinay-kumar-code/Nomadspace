@@ -83,8 +83,9 @@ cd android
 Set public Vite variables in the root `.env`, your website build environment, or GitHub Actions. See the [setup guide](./SETUP_GUIDE.md) for platform-specific configuration.
 
 ```ini
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key
+DATA_DIR=.safarnama-data
+SAFARNAMA_ORIGIN=http://localhost:3000
+VITE_SERVER_STORAGE=1
 VITE_GOOGLE_MAPS_API_KEY=your-google-maps-key
 VITE_ANDROID_GOOGLE_MAPS_API_KEY=
 VITE_CLOUDFLARE_R2_PUBLIC_URL=https://media.example.com

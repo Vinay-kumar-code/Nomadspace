@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -16,15 +15,14 @@ async function listen(server) {
 
 test('journeys and collections stay private while shared projection is revocable', async () => {
   const users = { 'Bearer owner': randomUUID(), 'Bearer visitor': randomUUID() };
-  const auth = createServer((request, response) => {
-    const id = users[request.headers.authorization];
-    response.writeHead(id ? 200 : 401, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ id, user_metadata: { account_type: 'traveler' }, app_metadata: {} }));
-  });
   const dataDir = await mkdtemp(join(tmpdir(), 'nomadspace-journeys-'));
   let app;
   try {
-    app = await createApp({ dataDir, distDir: join(dataDir, 'empty-dist'), supabaseUrl: await listen(auth), supabaseKey: 'test' });
+    app = await createApp({
+      dataDir,
+      distDir: join(dataDir, 'empty-dist'),
+      verifyToken: token => users[token] ? { id: users[token], user_metadata: { account_type: 'traveler' }, app_metadata: {} } : null,
+    });
     const origin = await listen(app);
     function request(path, method = 'GET', body, account = 'owner') {
       return fetch(origin + '/api/' + path, {
@@ -105,7 +103,6 @@ test('journeys and collections stay private while shared projection is revocable
     assert.equal((await getShare(revised.token)).status, 404);
   } finally {
     if (app?.listening) await new Promise(resolveClose => app.close(resolveClose));
-    if (auth.listening) await new Promise(resolveClose => auth.close(resolveClose));
     assert.equal(dirname(resolve(dataDir)), resolve(tmpdir()));
     await rm(dataDir, { recursive: true, force: true });
   }

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -19,14 +18,12 @@ test('guide, publishing, and account tools enforce permissions and keep private 
   };
   const directory = await mkdtemp(join(tmpdir(), 'nomadspace-followups-'));
   const database = join(directory, 'safarnama.sqlite');
-  const auth = createServer((request, response) => {
-    const user = identities[request.headers.authorization?.slice(7)];
-    response.writeHead(user ? 200 : 401, { 'Content-Type': 'application/json' }).end(JSON.stringify(user ?? {}));
+  const app = await createApp({
+    dataDir: directory,
+    distDir: resolve('dist'),
+    reserveMiB: 0,
+    verifyToken: token => identities[token.slice(7)] ?? null,
   });
-  auth.listen(0, '127.0.0.1');
-  await once(auth, 'listening');
-  const app = await createApp({ dataDir: directory, distDir: resolve('dist'), reserveMiB: 0,
-    supabaseUrl: 'http://127.0.0.1:' + auth.address().port, supabaseKey: 'test-key' });
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const origin = 'http://127.0.0.1:' + app.address().port;
@@ -95,7 +92,6 @@ test('guide, publishing, and account tools enforce permissions and keep private 
     assert.equal((await get('/api/profiles/' + identities.traveler.id)).status, 404);
   } finally {
     await new Promise(resolve => app.close(resolve));
-    await new Promise(resolve => auth.close(resolve));
     if (dirname(resolve(directory)) === resolve(tmpdir())) await rm(directory, { recursive: true, force: true });
   }
 });

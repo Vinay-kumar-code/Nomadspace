@@ -31,7 +31,7 @@ test('imports 25 gallery photos into SQLite without overwriting existing guide d
     db.prepare("INSERT INTO records (kind,id,owner,data) VALUES ('places',?,?,?)").run(existing.id, owner, JSON.stringify(existing));
   } finally { db.close(); }
 
-  const options = { dataDir, distDir: join(dataDir, 'empty-dist'), supabaseUrl: 'https://auth.example.test', supabaseKey: 'test-key' };
+  const options = { dataDir, distDir: join(dataDir, 'empty-dist') };
   let app;
   try {
     app = await createApp(options);
@@ -81,18 +81,18 @@ test('server protects ownership and persists publishing, files, and private acco
   const traveler = randomUUID();
   const business = randomUUID();
   const admin = randomUUID();
-  const auth = createServer((request, response) => {
-    const token = request.headers.authorization;
+  const verifyToken = token => {
     const owner = token === 'Bearer traveler' ? traveler : token === 'Bearer business' ? business : token === 'Bearer admin' ? admin : null;
-    response.writeHead(owner ? 200 : 401, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ id: owner, app_metadata: owner === admin ? { role: 'admin' } : {},
-      user_metadata: { full_name: 'Test Author', account_type: owner === business ? 'business' : 'traveler' } }));
-  });
+    return owner ? {
+      id: owner,
+      app_metadata: owner === admin ? { role: 'admin' } : {},
+      user_metadata: { full_name: 'Test Author', account_type: owner === business ? 'business' : 'traveler' },
+    } : null;
+  };
   const dataDir = await mkdtemp(join(tmpdir(), 'nomadspace-server-'));
   let app;
   try {
-    const supabaseUrl = await listen(auth);
-    const options = { dataDir, distDir: 'dist', supabaseUrl, supabaseKey: 'test-anon-key',
+    const options = { dataDir, distDir: 'dist', verifyToken,
       origins: ['https://travel.example.com', 'https://appassets.androidplatform.net'], reserveMiB: 0 };
     app = await createApp(options);
     let url = await listen(app);
@@ -333,7 +333,6 @@ test('server protects ownership and persists publishing, files, and private acco
     assert.deepEqual((await bootstrap()).comments, []);
   } finally {
     if (app?.listening) await close(app);
-    await close(auth);
     assert.equal(dirname(resolve(dataDir)), resolve(tmpdir()));
     await rm(dataDir, { recursive: true, force: true });
   }

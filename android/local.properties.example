@@ -9,9 +9,8 @@
 #
 # cp local.properties.example local.properties
 
-# 1. Supabase Backend
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+# 1. Host Backend API URL (optional for live sync and sign-in from Android)
+# VITE_API_URL=https://travel.example.com
 
 # 2. Google Maps Android API Key
 # (Requires 'Maps SDK for Android' enabled in Google Cloud Console)

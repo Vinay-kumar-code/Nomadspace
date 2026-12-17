@@ -365,5 +365,5 @@ export function createSocialFeatures(db, { InputError }) {
     };
   }
 
-  return { acceptedAnswer, author, hidden, isVerified, listingFields, mentionReferences, mutate, photoDescriptions, related, snapshotFields };
+  return { acceptedAnswer, author, hidden, isVerified, listingFields, mentionReferences, mutate, photoDescriptions, related, reserveHandle, snapshotFields };
 }

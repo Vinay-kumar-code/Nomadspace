@@ -1,4 +1,4 @@
-import type { User } from '@supabase/supabase-js';
+import type { AuthUser } from './localAuth';
 import type { AccountType, Profile } from '../types';
 
 export const accountLabels: Record<AccountType, string> = {
@@ -29,7 +29,7 @@ function list(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
-export function profileFromUser(user: User, row?: Record<string, unknown> | null): Profile {
+export function profileFromUser(user: AuthUser, row?: Record<string, unknown> | null): Profile {
   const meta = user.user_metadata;
   const saved: Partial<ProfileDetails> = meta.safarnama_profile ?? {};
   const account = meta.account_type ?? meta.role ?? row?.active_role;

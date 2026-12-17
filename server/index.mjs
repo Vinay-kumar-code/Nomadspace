@@ -92,33 +92,32 @@ async function streamBuffer(request, response, buffer, mime, cache) {
   response.end(request.method === 'HEAD' ? undefined : slice);
 }
 
-export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, origins = [], reserveMiB = 5120,
+export async function createApp({ dataDir, distDir, verifyToken, origins = [], reserveMiB = 5120,
   warnMiB = Math.max(reserveMiB + 1024, 10240), backupDir, backupHours = 24 }) {
-  if (!supabaseUrl || !supabaseKey) throw new Error('Set SUPABASE_URL and SUPABASE_ANON_KEY.');
-  const authEndpoint = new URL(supabaseUrl.replace(/\/+$/, '') + '/auth/v1/user');
-  if (authEndpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(authEndpoint.hostname)) {
-    throw new Error('Use an HTTPS Supabase URL.');
-  }
   const dist = resolve(distDir);
   const uploads = join(dataDir, 'uploads');
   await mkdir(uploads, { recursive: true });
   const state = createState(dataDir, dist);
 
-  async function signedIn(request, required) {
+  async function authenticateRequest(request, required) {
     const token = request.headers.authorization;
     if (!token && !required) return undefined;
     if (!token || !/^Bearer [A-Za-z0-9._-]+$/.test(token) || token.length > 8192) throw new InputError('Sign in to continue.', 401);
-    let auth;
+    let authUser;
     try {
-      auth = await fetch(authEndpoint, {
-        headers: { Authorization: token, apikey: supabaseKey }, redirect: 'error', signal: AbortSignal.timeout(8000),
-      });
-    } catch { throw new InputError('Sign-in verification is temporarily unavailable.', 503); }
-    if (auth.status === 401 || auth.status === 403) throw new InputError('Your sign-in has expired. Sign in again.', 401);
-    if (!auth.ok) throw new InputError('Sign-in verification is temporarily unavailable.', 503);
-    const account = principal(await auth.json());
-    if (state.operations.isClosed(account.profile.id)) throw new InputError('This Nomadspace account is closed.', 410);
-    return account;
+      authUser = verifyToken ? await verifyToken(token) : state.auth.authenticate(token);
+    } catch (error) {
+      if (error instanceof InputError) throw error;
+      throw new InputError('Sign-in verification is temporarily unavailable.', 503);
+    }
+    if (!authUser) throw new InputError('Your sign-in has expired. Sign in again.', 401);
+    if (state.operations.isClosed(authUser.id)) throw new InputError('This Nomadspace account is closed.', 410);
+    return authUser;
+  }
+
+  async function signedIn(request, required) {
+    const authUser = await authenticateRequest(request, required);
+    return authUser ? principal(authUser) : undefined;
   }
 
   let reserved = 0;
@@ -327,6 +326,36 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
           backups: await backupStatus(dataDir, backupDir) });
         return;
       }
+      if (pathname === '/api/auth/config' && method === 'GET') {
+        json(response, 200, { localAuth: true, googleEnabled: false, emailConfirmationRequired: false });
+        return;
+      }
+      if (pathname === '/api/auth/signup' && method === 'POST') {
+        json(response, 201, state.auth.signUp(await bodyOf(request)));
+        return;
+      }
+      if (pathname === '/api/auth/signin' && method === 'POST') {
+        json(response, 200, state.auth.signIn(await bodyOf(request)));
+        return;
+      }
+      if (pathname === '/api/auth/signout' && method === 'POST') {
+        json(response, 200, state.auth.signOut(request.headers.authorization));
+        return;
+      }
+      if (pathname === '/api/auth/me' && method === 'GET') {
+        json(response, 200, { user: await authenticateRequest(request, true) });
+        return;
+      }
+      if (pathname === '/api/auth/me' && method === 'PUT') {
+        const authUser = await authenticateRequest(request, true);
+        json(response, 200, { user: state.auth.updateUser(authUser.id, await bodyOf(request)) });
+        return;
+      }
+      if (pathname === '/api/auth/password' && method === 'POST') {
+        const authUser = await authenticateRequest(request, true);
+        json(response, 200, state.auth.changePassword(authUser.id, await bodyOf(request), request.headers.authorization));
+        return;
+      }
       if (pathname === '/api/bootstrap' && method === 'GET') { json(response, 200, state.snapshot(await signedIn(request, false))); return; }
       if (pathname === '/api/me/community' && method === 'GET') {
         json(response, 200, state.operations.states(await signedIn(request, true))); return;
@@ -338,7 +367,11 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
         json(response, 200, state.operations.exportData(await signedIn(request, true))); return;
       }
       if (pathname === '/api/me/closeAccount' && method === 'POST') {
-        json(response, 200, state.operations.closeAccount(await signedIn(request, true), await bodyOf(request))); return;
+        const account = await signedIn(request, true);
+        const result = state.operations.closeAccount(account, await bodyOf(request));
+        state.auth.revokeUserSessions(account.profile.id);
+        json(response, 200, result);
+        return;
       }
       if (pathname === '/api/catalogue' && method === 'GET') {
         json(response, 200, { places: state.catalogue(), revision: state.catalogueRevision() });
@@ -497,9 +530,12 @@ export async function createApp({ dataDir, distDir, supabaseUrl, supabaseKey, or
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const origins = (process.env.SAFARNAMA_ORIGIN ?? '').split(',').map(value => value.trim()).filter(Boolean);
-  origins.push('https://appassets.androidplatform.net');
   const port = Number(process.env.PORT ?? 3000);
+  const origins = (process.env.SAFARNAMA_ORIGIN ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  origins.push('https://appassets.androidplatform.net', `http://localhost:${port}`, `http://127.0.0.1:${port}`);
+  if (process.env.NODE_ENV !== 'production') {
+    origins.push('http://localhost:5173', 'http://127.0.0.1:5173');
+  }
   const reserveMiB = Number(process.env.MIN_FREE_MIB ?? 5120);
   const warnMiB = Math.max(reserveMiB, Number(process.env.WARN_FREE_MIB ?? 10240));
   if (!Number.isFinite(reserveMiB) || reserveMiB < 0) throw new Error('MIN_FREE_MIB must be a nonnegative number.');
@@ -507,8 +543,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const app = await createApp({
     dataDir: resolve(process.env.DATA_DIR ?? '.safarnama-data'),
     distDir: resolve(process.env.DIST_DIR ?? 'dist'),
-    supabaseUrl: process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL,
-    supabaseKey: process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY,
     origins, reserveMiB, warnMiB, backupDir: process.env.SAFARNAMA_BACKUP_DIR || undefined,
     backupHours: Number(process.env.BACKUP_EVERY_HOURS ?? 24),
   });

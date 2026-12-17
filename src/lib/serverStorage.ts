@@ -1,7 +1,7 @@
-import { supabase } from './supabase';
+import { clearInvalidSession, readStoredSession } from './localAuth';
 
 const configuredUrl = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
-export const hasServerStorage = Boolean(configuredUrl || (import.meta.env.MODE !== 'android' && import.meta.env.VITE_SERVER_STORAGE === '1'));
+export const hasServerStorage = Boolean(configuredUrl || (import.meta.env.MODE !== 'android' && import.meta.env.VITE_SERVER_STORAGE !== '0'));
 
 export function serverMediaUrl(source?: string) {
   if (!source) return source;
@@ -37,7 +37,7 @@ export class StorageError extends Error {
 export async function requestStorage<T>(
   path: string, options: RequestInit = {}, authRequired = false, viewer?: string | null,
 ): Promise<T> {
-  const session = viewer === null ? null : (await supabase.auth.getSession()).data.session;
+  const session = viewer === null ? null : readStoredSession();
   if (viewer && session?.user.id !== viewer) throw new StorageError('The signed-in account changed. Try again.', 401);
   const token = session?.access_token;
   if (!token && authRequired) throw new StorageError('Sign in to continue.', 401);
@@ -52,6 +52,7 @@ export async function requestStorage<T>(
   }
   const result = await response.json().catch(() => null);
   if (!response.ok || result === null) {
+    if (token && (response.status === 401 || response.status === 410)) clearInvalidSession();
     throw new StorageError(typeof result?.error === 'string' ? result.error : 'The server could not complete the request.', response.status);
   }
   return result as T;

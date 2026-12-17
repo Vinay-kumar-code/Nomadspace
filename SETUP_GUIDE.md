@@ -44,12 +44,12 @@ Install the signed Nomadspace APK from [GitHub Releases](https://github.com/Vina
 Use the root `.env` or your build's environment variables. Keep server credentials out of `VITE_` variables because the values are included in client builds.
 
 - **Maps** — Set `VITE_GOOGLE_MAPS_API_KEY` for the website and `VITE_ANDROID_GOOGLE_MAPS_API_KEY` for Android. Enable Maps JavaScript API for live maps and Geocoding API for address searches. Allow the website's origins on the web key and `https://appassets.androidplatform.net/*` on the Android key. The built-in map supports listed destinations, a set of Indian cities, and coordinate searches when online lookup is unavailable.
-- **Sign-in** — Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Add the website callback and `/auth/recover` URLs to the Supabase redirect allowlist. Add the matching `safarnama://auth-callback` and `safarnama-preview://auth-callback` URLs and their recovery query variants for Android. Review `supabase/schema.sql` for the database schema.
+- **Sign-in & Local Database** — Accounts, sessions, and all application data are stored locally in `safarnama.sqlite` under `DATA_DIR` (defaults to `.safarnama-data/`). Set `VITE_API_URL` on Android builds to point at your hosted Nomadspace server.
 - **Media storage** — The Coolify application stores uploaded files in its persistent `/app/data` volume. Use `VITE_API_URL` in the APK to connect it to a deployed instance. The local preview uses device storage when the API is disabled. Bundled destination photographs are in `public/media/`.
 
 ## Account roles
 
-Sign-up offers Traveler, Local guide, Business, and Destination manager. Guides can create tour packages. Businesses can list hotels and stays, travel agencies, food and drink, and local services. Users who add a destination can manage their page and post updates. To assign an editor for a bundled guide, add its destination ID to that account’s server-managed `app_metadata.managed_destination_ids` in Supabase Auth. Values such as `dest-hampi` come from `src/data/destinations.ts`. Destination updates and listings are discoverable on the place page and in Explore. Following the manager adds their updates to the Following feed.
+Sign-up offers Traveler, Local guide, Business, and Destination manager. Guides can create tour packages. Businesses can list hotels and stays, travel agencies, food and drink, and local services. Users who add a destination can manage their page and post updates. To assign an editor for a bundled guide, add its destination ID to that account’s server-managed `app_metadata.managed_destination_ids` in the local `auth_users` table in `safarnama.sqlite`. Values such as `dest-hampi` come from `src/data/destinations.ts`. Destination updates and listings are discoverable on the place page and in Explore. Following the manager adds their updates to the Following feed.
 
 ## Changing a screen
 

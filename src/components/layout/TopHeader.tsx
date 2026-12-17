@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
-import { isSupabaseConfigured } from '../../lib/supabase';
 import { BrandLogo } from '../common/BrandLogo';
 
 export const TopHeader: React.FC = () => {

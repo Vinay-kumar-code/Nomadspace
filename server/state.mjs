@@ -7,6 +7,7 @@ import { createJourneyFeatures } from './journeyFeatures.mjs';
 import { applyCatalogueCorrections, createDiscovery } from './discoveryFeatures.mjs';
 import { createSocialFeatures } from './socialFeatures.mjs';
 import { createCommunityOperations } from './communityOperations.mjs';
+import { createAuth } from './auth.mjs';
 
 export class InputError extends Error {
   constructor(message, status = 400) {
@@ -235,6 +236,7 @@ export function createState(dataDirectory, assetDirectory) {
   const upsertAuthor = db.prepare('INSERT INTO authors VALUES (?,?) ON CONFLICT(id) DO UPDATE SET profile=excluded.profile');
   const social = createSocialFeatures(db, { InputError });
   const operations = createCommunityOperations(db, { ensure, str, idOf, uuidPattern, find, decode, social });
+  const auth = createAuth(db, { InputError, ensure, str, principal, social, upsertAuthor, isClosed: operations.isClosed });
   const addMediaRow = db.prepare('INSERT INTO media VALUES (?,?,?,?,?)');
   const reviewByAuthor = db.prepare("SELECT * FROM records WHERE kind='reviews' AND parent=? AND owner=? AND NOT coalesce(json_extract(data,'$.withdrawn'),0) ORDER BY rowid DESC LIMIT 1");
   const countComments = db.prepare("SELECT count(*) AS n FROM records WHERE kind='comments' AND parent=? AND NOT coalesce(json_extract(data,'$.deleted'),0)");
@@ -773,7 +775,7 @@ export function createState(dataDirectory, assetDirectory) {
 
   const readCatalogueRevision = db.prepare('SELECT value FROM catalogue_revision WHERE id=1');
   return {
-    mutate, snapshot, catalogue, journeys, readPage, guideTools, operations, publishDue, close: () => db.close(),
+    mutate, snapshot, catalogue, journeys, readPage, guideTools, operations, auth, publishDue, close: () => db.close(),
     mediaStats: () => db.prepare('SELECT count(*) AS files, coalesce(sum(bytes),0) AS bytes, coalesce(sum(bytes) FILTER (WHERE created>=?),0) AS recentBytes FROM media')
       .get(Date.now() - 7 * 86_400_000),
     revision: () => readRevision.get().value,

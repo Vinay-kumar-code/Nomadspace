@@ -82,8 +82,6 @@ jobs:
 
       - name: Build Android Debug APK
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
           VITE_ANDROID_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_ANDROID_GOOGLE_MAPS_API_KEY }}
           VITE_CLOUDFLARE_R2_PUBLIC_URL: ${{ secrets.VITE_CLOUDFLARE_R2_PUBLIC_URL }}

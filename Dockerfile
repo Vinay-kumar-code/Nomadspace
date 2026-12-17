@@ -5,8 +5,6 @@ RUN npm ci
 COPY index.html vite.config.ts tsconfig*.json ./
 COPY public ./public
 COPY src ./src
-ARG VITE_SUPABASE_URL
-ARG VITE_SUPABASE_ANON_KEY
 ARG VITE_GOOGLE_MAPS_API_KEY
 ENV VITE_SERVER_STORAGE=1
 RUN npm run build

@@ -1,14 +1,13 @@
 # Deploy Nomadspace on Ubuntu with Coolify
 
-Nomadspace runs as one Docker Compose application. The service serves the React website and the API at the same HTTPS domain. The SQLite database and uploaded photos and reels live in a persistent Docker volume on Ubuntu. The Android build points to that API. Supabase handles sign-in for both clients. The media and activity storage does not require Supabase Storage or Cloudflare R2.
+Nomadspace runs as one Docker Compose application or directly on a Node.js host. The service serves the React website and the API at the same origin. The local SQLite database (`safarnama.sqlite`) stores user accounts, sessions, travel data, and uploaded photo/video metadata, while uploaded media lives on disk under `DATA_DIR`. The Android build points to that API. No Supabase or external database is required.
 
 The existing Compose service name, volume name, and environment variable names are retained so a redeploy uses the current database, uploads, and backup settings.
 
 ## 1. Prepare the domain and sign-in
 
 - Point your website's DNS record to the Ubuntu server that will run the application. In this guide, replace `travel.example.com` with your domain. Verify the server accepts HTTPS traffic through the Coolify proxy. [Coolify DNS setup](https://coolify.io/docs/core/networking/dns)
-- Open Supabase **Authentication → URL Configuration**. Set **Site URL** to your HTTPS website. Add the website URL and, if you use Android, `safarnama://auth-callback` and `safarnama-preview://auth-callback` to **Redirect URLs**. The website and APK must use the same Supabase project. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
-- Copy the Supabase project URL and public publishable or legacy anon key. The same public client key is used in the frontend build and by the API to verify a sign-in. Keep any secret or service-role key out of this configuration.
+- Sign-in and sessions are handled directly by the local SQLite database (`/api/auth/*`), so no external auth project or redirect allowlist is required.
 
 ## 2. Create the application in Coolify
 
@@ -19,8 +18,6 @@ The existing Compose service name, volume name, and environment variable names a
 
 | Variable | Value |
 | --- | --- |
-| `VITE_SUPABASE_URL` | Your Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Your public publishable or legacy anon key |
 | `SAFARNAMA_ORIGIN` | `https://travel.example.com` with no trailing slash |
 | `VITE_GOOGLE_MAPS_API_KEY` | Optional browser key restricted to your website, with Maps JavaScript API and Geocoding API |
 | `MIN_FREE_MIB` | Optional. Defaults to `5120` MiB of free disk reserved for the database and host. |
@@ -67,6 +64,6 @@ Administrators can see the last backup, last verified restore, and available upl
 
 ## Local verification
 
-Use Node.js 24. Add the Supabase URL and public key to `.env`. To work with the backend from the Vite preview, set `VITE_SERVER_STORAGE=1` and set `SAFARNAMA_ORIGIN` to the development origin, for example `http://localhost:5173`. In separate terminals run `npm start` and `npm run dev`. Vite forwards the API and media requests to port 3000. The backend writes to `.safarnama-data/` by default.
+Use Node.js 24. Copy `.env.example` to `.env`. Server storage and local SQLite authentication are enabled by default. To work with the backend from Vite dev mode, run `npm start` and `npm run dev` in separate terminals, or run `npm run build` followed by `npm start` to serve both frontend and API on port 3000. The backend initializes `safarnama.sqlite` in `.safarnama-data/` by default.
 
 Run `npm run test:server` for the API tests and `npm run build` for the production frontend build.

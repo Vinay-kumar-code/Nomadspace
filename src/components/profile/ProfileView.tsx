@@ -25,7 +25,6 @@ import {
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { serverMediaUrl } from '../../lib/serverStorage';
-import { isSupabaseConfigured } from '../../lib/supabase';
 import { UserRole } from '../../types';
 
 export const ProfileView: React.FC = () => {

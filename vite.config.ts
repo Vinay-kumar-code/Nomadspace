@@ -7,18 +7,15 @@ function androidConfig(mode: string): Plugin {
   return {
     name: 'nomadspace-android-config',
     generateBundle() {
-      const { VITE_SUPABASE_URL, VITE_API_URL } = loadEnv(mode, process.cwd(), 'VITE_');
+      const { VITE_API_URL } = loadEnv(mode, process.cwd(), 'VITE_');
       let authOrigin = '';
       let apiOrigin = '';
       try {
-        const url = new URL(VITE_SUPABASE_URL);
-        if (url.protocol === 'https:' && !url.username && !url.password) authOrigin = url.origin;
-      } catch {
-        // The bundled app can run without live sign-in.
-      }
-      try {
         const apiUrl = new URL(VITE_API_URL);
-        if (apiUrl.protocol === 'https:' && !apiUrl.username && !apiUrl.password) apiOrigin = apiUrl.origin;
+        if (apiUrl.protocol === 'https:' && !apiUrl.username && !apiUrl.password) {
+          apiOrigin = apiUrl.origin;
+          authOrigin = apiUrl.origin;
+        }
       } catch {
         // The bundled app can run offline without a live API origin.
       }
